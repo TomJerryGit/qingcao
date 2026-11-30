@@ -40,7 +40,7 @@ def _get(url, token, accept="application/vnd.github+json"):
     return urllib.request.urlopen(req, timeout=120)
 
 
-def verify_remote(tag, token, repo, download_sha=False):
+def verify_remote(tag, token, repo, download_sha=False, verify_sig=False):
     version = tag.lstrip("v")
     url = "%s/repos/%s/releases/tags/%s" % (API, repo, tag)
     with _get(url, token) as resp:
@@ -70,6 +70,19 @@ def verify_remote(tag, token, repo, download_sha=False):
                     h.update(chunk)
             if h.hexdigest().lower() != expected_hash:
                 return (False, "SHA256 不一致")
+            if verify_sig:
+                sig_a = assets[need["sig"]]
+                with _get(sig_a["url"], token, accept="application/octet-stream") as r:
+                    sig_text = r.read().decode("utf-8").strip()
+                from core.plugin_signature import load_trusted_keys, verify_ed25519
+
+                keys = load_trusted_keys()
+                if not keys:
+                    return (False, "未找到信任公钥")
+                data = open(zp, "rb").read()
+                if not any(verify_ed25519(data, sig_text, [k["public"]])[0]
+                           for k in keys.values()):
+                    return (False, "Ed25519 签名校验失败")
     return (True, "OK assets=%d" % len(assets))
 
 
@@ -77,13 +90,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", required=True)
     ap.add_argument("--download-sha", action="store_true")
+    ap.add_argument("--verify-sig", action="store_true")
     args = ap.parse_args(argv)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if not token or not repo:
         print("[release-verify] 缺少 GH_TOKEN / GITHUB_REPOSITORY")
         return 2
-    ok, msg = verify_remote(args.tag, token, repo, args.download_sha)
+    ok, msg = verify_remote(args.tag, token, repo, args.download_sha, args.verify_sig)
     print("[release-verify] %s %s" % ("PASS" if ok else "FAIL", msg))
     return 0 if ok else 1
 

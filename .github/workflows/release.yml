@@ -151,4 +151,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ver = (Get-Content VERSION -Raw).Trim()
-          python tools/release_verify.py --tag "v$ver" --download-sha
+          python tools/release_verify.py --tag "v$ver" --download-sha --verify-sig
