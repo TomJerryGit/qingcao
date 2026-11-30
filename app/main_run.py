@@ -177,13 +177,22 @@ def main():
     except ImportError as e:
         logger.error(f"无法导入主窗口: {e}")
         traceback.print_exc()
-        QMessageBox.critical(
-            None,
-            "启动失败",
-            f"无法加载主窗口模块：\n{e}\n\n"
-            f"请确认项目文件完整，且已安装依赖：\n"
-            f"pip install PyQt5 QScintilla chardet requests psutil",
-        )
+        try:
+            from ui.actionable_error import show_actionable_error
+
+            show_actionable_error(
+                None,
+                "启动失败",
+                f"无法加载主窗口模块：\n{e}",
+                detail=traceback.format_exc(),
+                suggestions=[
+                    "确认项目文件完整",
+                    "安装依赖：pip install -r requirements.txt",
+                    "查看 data/crashes/crash_last.log",
+                ],
+            )
+        except Exception:
+            QMessageBox.critical(None, "启动失败", f"无法加载主窗口模块：\n{e}")
         return 1
 
     # --------------------------------------------------------
@@ -195,7 +204,18 @@ def main():
         logger.error(f"创建主窗口失败: {e}")
         tb = traceback.format_exc()
         traceback.print_exc()
-        QMessageBox.critical(None, "启动失败", f"创建主窗口时发生错误：\n{e}\n\n{tb}")
+        try:
+            from ui.actionable_error import show_actionable_error
+
+            show_actionable_error(
+                None,
+                "启动失败",
+                f"创建主窗口时发生错误：\n{e}",
+                detail=tb,
+                suggestions=["查看详情定位报错行", "重试或删除损坏配置", "导出崩溃日志反馈"],
+            )
+        except Exception:
+            QMessageBox.critical(None, "启动失败", f"创建主窗口时发生错误：\n{e}\n\n{tb}")
         return 1
 
     # --------------------------------------------------------

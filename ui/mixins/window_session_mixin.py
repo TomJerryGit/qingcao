@@ -442,7 +442,12 @@ class WindowSessionMixin:
             play_sound(SoundEvent.NOTIFY_ERROR)
         except Exception:
             pass
-        QMessageBox.critical(self, title, message)
+        try:
+            from ui.actionable_error import show_actionable_error
+
+            show_actionable_error(self, title, message)
+        except Exception:
+            QMessageBox.critical(self, title, message)
 
     def _show_info(self, title: str, message: str):
         """显示信息"""
