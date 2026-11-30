@@ -122,6 +122,13 @@ class PanelRegistryMixin:
         """首帧后构造并显示非关键面板（plugins/perf），避免拖慢 MainWindow 创建。"""
         if "_panels_built" not in self.__dict__:
             return
+        try:
+            from core.feature_policy import lite_mode
+
+            if lite_mode():
+                return
+        except Exception:
+            pass
         for name in self._SECONDARY_PANELS:
             try:
                 if self._ensure_panel(name):
@@ -150,6 +157,13 @@ class PanelRegistryMixin:
         注意：会话恢复（`_restore_session`）在此之后执行，会按用户上次
         保存的布局重新显示面板 —— 因此本策略只影响"首次/无会话"的默认。
         """
+        try:
+            from core.feature_policy import lite_mode
+
+            if lite_mode():
+                return ("dir_tree",)
+        except Exception:
+            pass
         try:
             from PyQt5.QtWidgets import QApplication
 
