@@ -343,7 +343,7 @@ class MenuBuilderMixin:
         # get_recent_count / should_notify / cleanup_old，但**零引用** ——
         # 用户完全看不到"这个版本是不是经常崩"。
         self._add_action(self.help_menu, "📉 崩溃统计", None, self._show_crash_stats)
-            self._add_action(self.help_menu, "📥 导出崩溃日志", None, self._export_crash_log)
+        self._add_action(self.help_menu, "📥 导出崩溃日志", None, self._export_crash_log)
         self._add_action(self.help_menu, "ℹ 关于", None, self._about)
 
         # ============ 特色功能菜单（P1-7 入口重排）============
