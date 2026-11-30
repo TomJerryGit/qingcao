@@ -19,7 +19,7 @@
 - Java 仅实验性单文件运行，不含 Maven/Gradle/JUnit/断点调试；
 - 不做 macOS/Linux 官方支持，不收集遥测。
 
-详见 [PRODUCT.md](PRODUCT.md)、[功能冻结清单](docs/feature_freeze.md)、[5 分钟上手](docs/first_5_minutes.md)。
+详见 [PRODUCT.md](PRODUCT.md)、[路线图](docs/roadmap.md)、[功能冻结清单](docs/feature_freeze.md)、[5 分钟上手](docs/first_5_minutes.md)。
 
 ## 界面语言 / UI Language
 
