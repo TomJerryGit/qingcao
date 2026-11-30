@@ -56,6 +56,12 @@ def main():
         install_crash_logging()
     except Exception:
         pass
+    try:
+        from core.backup_retention import cleanup_drafts
+
+        cleanup_drafts()
+    except Exception:
+        pass
 
     # --------------------------------------------------------
     # 5. 国际化
