@@ -684,6 +684,24 @@ class PluginManager(QObject):
             # B-3c：manifest sandbox:true 的插件由子进程加载，主进程跳过 import
             exclude_names = set()
             try:
+                from core.feature_policy import allow_third_party_plugins
+
+                if not allow_third_party_plugins():
+                    from core.builtin_plugins import is_built_in
+
+                    skipped = []
+                    for entry in sorted(os.listdir(self.plugin_dir)):
+                        if os.path.isfile(os.path.join(
+                                self.plugin_dir, entry, "plugin.json")):
+                            if not is_built_in(entry):
+                                exclude_names.add(entry)
+                                skipped.append(entry)
+                    if skipped:
+                        print("[PluginManager] Lite 跳过第三方插件: %s"
+                              % ", ".join(skipped))
+            except Exception as e:
+                print(f"[PluginManager] 第三方插件过滤失败: {e}")
+            try:
                 from infrastructure.plugin_sandbox_manager import discover_sandboxed_plugins
                 exclude_names = {
                     n for n, _p in discover_sandboxed_plugins(

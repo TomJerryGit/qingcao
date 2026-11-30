@@ -49,6 +49,13 @@ def main():
     logger.info(f"Python: {sys.version}")
     logger.info(f"平台: {sys.platform}")
     logger.info(f"工作目录: {os.getcwd()}")
+    try:
+        from core.crash_log import install_crash_logging
+
+        os.environ["QINGCAO_VERSION"] = __version__
+        install_crash_logging()
+    except Exception:
+        pass
 
     # --------------------------------------------------------
     # 5. 国际化

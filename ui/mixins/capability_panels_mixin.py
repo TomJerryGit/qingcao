@@ -551,3 +551,30 @@ class PanelsExportMixin:
                 act.setVisible(visible)
         except Exception:
             pass
+
+
+    def _export_crash_log(self):
+        """导出本地崩溃日志。"""
+        try:
+            import shutil
+
+            from PyQt5.QtWidgets import QFileDialog, QMessageBox
+
+            from core.crash_log import crash_log_path
+
+            src = crash_log_path()
+            if not __import__("os").path.isfile(src):
+                QMessageBox.information(self, "崩溃日志", "暂无本地崩溃日志。")
+                return
+            dest, _ = QFileDialog.getSaveFileName(
+                self, "导出崩溃日志", "crash_last.log", "日志文件 (*.log);;所有文件 (*)")
+            if not dest:
+                return
+            shutil.copyfile(src, dest)
+            QMessageBox.information(self, "崩溃日志", "已导出到：\n" + dest)
+        except Exception as e:
+            try:
+                from PyQt5.QtWidgets import QMessageBox
+                QMessageBox.warning(self, "导出失败", str(e))
+            except Exception:
+                pass

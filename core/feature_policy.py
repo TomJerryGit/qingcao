@@ -11,3 +11,8 @@ def lite_mode() -> bool:
 
 def show_market() -> bool:
     return not lite_mode()
+
+
+def allow_third_party_plugins() -> bool:
+    """Lite 默认不加载第三方/未受信插件。"""
+    return not lite_mode()
