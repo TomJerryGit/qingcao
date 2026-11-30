@@ -9,6 +9,7 @@
 | Release 资产数量 | 4 |
 | SHA256 下载校验 | **PASS**（`release_verify.py --download-sha`） |
 | ZIP Ed25519 签名 | **PASS**（trusted key `1f32f745`） |
+| 自动验签 | Release 工作流已改为 `--verify-sig` |
 
 ## 命令
 
