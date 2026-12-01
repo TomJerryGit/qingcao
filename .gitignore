@@ -154,6 +154,15 @@ coverage.xml
 # 插件自检报告（运行时生成）
 plugin_report.txt
 
+# ---- 根目录临时杂物（审计 5-6） ----
+# 这些文件不该进仓库，也不该被 `git add -A` 误提交。
+/findstr
+/msg.txt
+/.coverage
+/.dsh_write_probe.tmp
+crash.log
+session.json
+
 release_runtime/
 
 tools/procdump/

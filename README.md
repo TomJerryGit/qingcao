@@ -53,9 +53,11 @@ English UI is officially supported since v2.20; 繁體中文 since v2.21: Settin
 - 🔌 **动态加载** — 启动时扫描 `plugins/` 目录自动加载
 - 🛡 **权限声明与确认** — 插件在 `plugin.json` 声明权限；启动激活前会弹出
   **权限确认对话框**（危险权限需用户确认），并在 `PluginAPI` 方法边界做门控
-- ⚠️ **无进程隔离** — 插件与编辑器**同进程**运行。`permissions` 是 API 级
-  门控而非安全沙箱，请只安装可信来源的插件。
-  仓库中曾有一套沙箱原型，实测**无法启动**且无生产调用方，已移除
+- ⚠️ **默认同进程，可选子进程隔离** — 插件默认与编辑器**同进程**运行，
+  `permissions` 只在 `PluginAPI` 方法边界做门控，**不是**安全沙箱，请只安装
+  可信来源的插件。清单里声明 `"sandbox": true` 的插件可由**独立子进程**承载
+  （`IsolatedPluginHost`，用 `QINGCAO_PLUGIN_ISOLATION` 选择启用的插件）；
+  隔离能降低插件崩溃/越权对主进程的影响，但仍**不是**完整安全边界
 - 📦 **插件市场** — 界面与缓存就绪；**在线注册表后端尚未部署**，
   当前只能使用内置回退列表
 - 🔥 **热重载** — 监控插件源码变更后自动重载（可在首选项关闭；
@@ -332,12 +334,15 @@ class Plugin(PluginBase):
 | `lsp` | 注册 LSP 服务 |
 | `debugger` | 调试功能 |
 
-> **重要（P0-3）**：编辑器目前**没有进程级沙箱**，插件与编辑器同进程
-> 运行。上面的权限只在 `PluginAPI` 的方法边界上做门控（`app/plugins.py`），
-> 插件仍可用 `import subprocess` 等方式获得全部系统能力。
-> 仓库中曾有一套沙箱原型（`plugin_sandbox.py` / `sandbox_runtime.py`），
-> 实测**无法启动**（`start()` 返回 `False`）且无任何生产调用方，
-> 为避免误导已从代码库移除。
+> **重要（P0-3）**：插件**默认**与编辑器同进程运行，上面的权限只在
+> `PluginAPI` 的方法边界上做门控（`app/plugins.py`），插件仍可用
+> `import subprocess` 等方式获得全部系统能力。
+>
+> 子进程隔离是**可选**的：清单声明 `"sandbox": true` 的插件可由
+> `IsolatedPluginHost`（`ui/isolated_plugins.py`）承载，隔离进程内仍按
+> `SandboxPolicy` 限制文件/网络访问；用 `QINGCAO_PLUGIN_ISOLATION` 选择
+> 生效的插件。它降低"插件崩溃拖垮主进程 / 越权访问"的风险，
+> **但不等于**完整安全沙箱——请仍只安装可信来源的插件。
 ### 一键生成插件骨架
 
 ```bash

@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import platform
+import re
 import sys
 import traceback
 import urllib.parse
@@ -15,6 +16,35 @@ try:
     from version import __version__ as _APP_VERSION
 except ImportError:  # pragma: no cover
     _APP_VERSION = "0.0.0"
+
+
+# 绝对路径（Windows 盘符 / 常见 POSIX 家目录、临时目录）
+_ABS_PATH_RE = re.compile(
+    r"[A-Za-z]:[\\/][^\s\"'<>|]+"
+    r"|/(?:home|Users|tmp|var|opt|mnt)/[^\s\"'<>|]+"
+)
+
+
+def sanitize_paths(text: str) -> str:
+    """把绝对路径替换成 `…/<文件名>`，只用于**对外发送**的内容。
+
+    审计 2-3：崩溃报告的"一键提 Issue"会把堆栈与打开文件列表拼进 URL
+    交给 GitHub —— 其中含用户名与目录结构。本地 JSON 保留完整信息，
+    外发内容只保留文件名。
+    """
+    if not text:
+        return ""
+
+    def _repl(match):
+        raw = match.group(0)
+        trailing = ""
+        while raw and raw[-1] in ".,);:，。；）":
+            trailing = raw[-1] + trailing
+            raw = raw[:-1]
+        base = os.path.basename(raw.replace("\\", "/"))
+        return ("…/" + base + trailing) if base else ("…/" + trailing)
+
+    return _ABS_PATH_RE.sub(_repl, text)
 
 
 class CrashReporter:
@@ -144,9 +174,13 @@ class CrashReporter:
                 ctx.get('qt', '?'),
                 ctx.get('exception_type', '?'),
                 ctx.get('exception_message', '?'),
-                ctx.get('traceback', ''),
+                # 外发前脱敏：堆栈里的绝对路径只留文件名（审计 2-3）
+                sanitize_paths(ctx.get('traceback', '')),
                 ctx.get('open_file_count', 0),
-                "\n".join("- " + f for f in ctx.get('open_files', [])[:10]),
+                "\n".join(
+                    "- " + os.path.basename(str(f))
+                    for f in ctx.get('open_files', [])[:10]
+                ),
                 ", ".join(ctx.get('plugins', [])) or "(无)",
             )
         )

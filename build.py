@@ -127,11 +127,14 @@ APP_COPYRIGHT = "Copyright (C) 2024-2025 TomJerry"
 APP_URL = "https://github.com/qingcao-editor/qingcao"
 
 # 需要打包的数据目录
+#
+# 审计 5-3：`docs/` 曾整目录打包，导致发行包混入 291 份内部文档
+# （含安全审计、密钥轮换手册、崩溃取证）。生产代码并不读取 `docs/`，
+# 因此不再随包分发；如需内置帮助，请只放真正面向用户的那几篇。
 DATA_DIRS = [
     "resources",
     "themes",
     "locale",
-    "docs",
     "plugins",
 ]
 
@@ -640,9 +643,10 @@ def generate_spec(
           既不被 build.py 使用，也不被生成的 spec 调用。
         - 已从模板中删除该行，保持模板干净。
     """
-    datas = collect_datas()
-    winpty_datas, winpty_binaries = collect_winpty_assets()
-    datas.extend(winpty_datas)
+    # 仓库内的数据目录只记录**相对名**：生成的 spec 用 SPECPATH 推导
+    # 绝对路径。否则开发机的 `D:\QingCaoEditor` 会被写进仓库里的 spec，
+    # 换机器 / 换用户就无法构建（审计 5-2）。
+    repo_dirs = [d for d in DATA_DIRS if os.path.isdir(os.path.join(ROOT, d))]
     hiddenimports = collect_hidden_imports()
     if extra_hidden:
         hiddenimports.extend(extra_hidden)
@@ -663,13 +667,19 @@ def generate_spec(
         lines.append("]")
         return "\n".join(lines)
 
-    datas_repr = fmt_list(datas)
-    binaries_repr = fmt_list(winpty_binaries)
+    repo_dirs_repr = repr(repo_dirs)
     hidden_repr = fmt_list(hiddenimports)
     excludes_repr = fmt_list(excludes)
 
-    icon_repr = repr(icon_path) if icon_path else "None"
-    version_repr = repr(version_info) if version_info else "None"
+    if icon_path and os.path.normcase(os.path.abspath(icon_path)) == os.path.normcase(ICON_DST):
+        # 默认图标位于仓库内：用 ROOT 推导，保持 spec 可迁移
+        icon_repr = "os.path.join(ROOT, 'resources', 'icons', 'qingcao.ico')"
+    else:
+        icon_repr = repr(icon_path) if icon_path else "None"
+    # 版本资源同样用 ROOT 推导，避免写死生成机路径
+    version_repr = (
+        "os.path.join(ROOT, 'version_info.txt')" if version_info else "None"
+    )
     console_repr = "True" if console else "False"
     upx_repr = "True" if upx else "False"
 
@@ -752,11 +762,21 @@ import sys
 
 block_cipher = None
 
-# 工作目录
-ROOT = {repr(ROOT)}
+# 工作目录：从 spec 自身位置推导（PyInstaller 执行 spec 时提供 SPECPATH），
+# 避免把开发机的绝对路径写进仓库里的 spec
+ROOT = SPECPATH if "SPECPATH" in globals() else os.getcwd()
 
-# 数据文件
-datas = {datas_repr}
+# 数据文件：仓库内目录按 ROOT 展开；winpty 等第三方资产交给 PyInstaller
+# 的 hook 在构建机收集，避免把 site-packages 绝对路径写进仓库。
+from PyInstaller.utils.hooks import collect_all as _collect_all
+
+try:
+    _winpty_datas, _winpty_binaries, _ = _collect_all("winpty")
+except Exception:
+    _winpty_datas, _winpty_binaries = [], []
+
+datas = [(os.path.join(ROOT, _d), _d) for _d in {repo_dirs_repr}]
+datas += _winpty_datas
 
 # 隐藏导入
 hiddenimports = {hidden_repr}
@@ -770,7 +790,7 @@ upx_dir = {repr(upx_dir)}
 a = Analysis(
     ['main.py'],
     pathex=[ROOT],
-    binaries={binaries_repr},
+    binaries=_winpty_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

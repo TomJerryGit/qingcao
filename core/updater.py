@@ -19,6 +19,54 @@ except ImportError:  # pragma: no cover - 仅打包异常时触发
 UPDATE_CHECK_URL = "https://api.github.com/repos/TomJerryGit/qingcao/releases/latest"
 
 
+# ------------------------------------------------------------
+# 更新检查偏好（审计 2-2）
+# ------------------------------------------------------------
+# 原实现默认 True，启动即静默请求 api.github.com，与 PRODUCT.md 的
+# "不强制联网"不符。现在首次启动询问一次，未明确同意前不联网。
+UPDATE_ASKED_KEY = "update_check_asked"
+UPDATE_ENABLED_KEY = "check_update"
+
+
+def ask_update_consent(parent=None) -> bool:
+    """首次启动询问是否允许联网检查更新；默认否"""
+    try:
+        from PyQt5.QtWidgets import QMessageBox
+
+        reply = QMessageBox.question(
+            parent,
+            "检查更新",
+            "是否允许青草编辑器在启动时联网检查新版本？\n\n"
+            "· 只请求 GitHub Releases 接口，不发送任何使用数据；\n"
+            "· 之后可在「设置」中随时关闭。",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        return reply == QMessageBox.Yes
+    except Exception:
+        return False
+
+
+def resolve_update_preference(prefs, ask=None) -> bool:
+    """是否应检查更新：未询问过则询问一次并持久化（审计 2-2）
+
+    参数:
+        prefs: 提供 `get(key, default)` / `set(key, value)` 的对象
+        ask:   可调用对象，返回用户是否同意；None 视为拒绝
+    """
+    if prefs is None:
+        return False
+    try:
+        if bool(prefs.get(UPDATE_ASKED_KEY, False)):
+            return bool(prefs.get(UPDATE_ENABLED_KEY, False))
+        answer = bool(ask()) if callable(ask) else False
+        prefs.set(UPDATE_ASKED_KEY, True)
+        prefs.set(UPDATE_ENABLED_KEY, answer)
+        return answer
+    except Exception:
+        return False
+
+
 class UpdateChecker(QObject):
     """更新检查器（v2.22：QNetworkAccessManager 主线程异步，无后台 DNS 线程）"""
 

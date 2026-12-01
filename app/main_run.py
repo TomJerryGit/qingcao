@@ -8,12 +8,6 @@ from version import __version__  # noqa: F401
 
 
 def main():
-    try:
-        from core.subprocess_utils import install_no_window_default
-
-        install_no_window_default()
-    except Exception:
-        pass
     """应用入口"""
     # --------------------------------------------------------
     # 1. 解析命令行参数
@@ -518,18 +512,25 @@ def main():
                 logger.error(f"草稿恢复失败: {e}")
 
             # ---- 检查更新 ----
+            #
+            # 审计 2-2：原实现默认 `check_update=True`，启动即静默请求
+            # api.github.com —— 与 PRODUCT.md 的"不强制联网"不符。
+            # 现在改为**首次启动询问一次**，并把答案持久化；未明确同意前
+            # 一律不联网。
             try:
                 prefs = getattr(window, "prefs", None)
-                check_update = True
-                if prefs:
-                    try:
-                        check_update = prefs.get("check_update", True)
-                    except Exception:
-                        pass
+                from core.updater import (
+                    UpdateChecker,
+                    ask_update_consent,
+                    resolve_update_preference,
+                    show_update_dialog,
+                )
+
+                check_update = resolve_update_preference(
+                    prefs, lambda: ask_update_consent(window)
+                )
 
                 if check_update:
-                    from core.updater import UpdateChecker, show_update_dialog
-
                     checker = UpdateChecker(__version__)
 
                     def _on_update(info):
