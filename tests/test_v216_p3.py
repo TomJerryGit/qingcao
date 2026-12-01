@@ -15,8 +15,12 @@ def test_theme_e2e_screenshots_generated(tmp_path):
     env = dict(os.environ)
     env["QT_QPA_PLATFORM"] = "offscreen"
     out = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "tools", "theme_e2e_screenshots.py"),
-         "--out", str(tmp_path)],
+        [
+            sys.executable,
+            os.path.join(ROOT, "tools", "theme_e2e_screenshots.py"),
+            "--out",
+            str(tmp_path),
+        ],
         cwd=ROOT,
         env=env,
         capture_output=True,

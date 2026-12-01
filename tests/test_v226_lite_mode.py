@@ -1,5 +1,6 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Lite 模式默认隐藏市场入口"""
+
 import importlib
 
 

@@ -1,5 +1,6 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """首次启动 5 分钟流程 E2E（向导 → 示例 → 状态提示）"""
+
 import os
 import time
 

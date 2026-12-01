@@ -1,5 +1,6 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """崩溃日志写入/导出"""
+
 import os
 
 
@@ -12,6 +13,7 @@ def test_crash_log_write_and_export(tmp_path):
         raise ValueError("boom")
     except ValueError:
         import sys
+
         write_exception(*sys.exc_info())
     assert path.exists()
     text = path.read_text(encoding="utf-8")

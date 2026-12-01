@@ -1,5 +1,7 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Lite 默认只开目录树"""
+
+
 def test_lite_default_panels(qapp, monkeypatch):
     monkeypatch.delenv("QINGCAO_LITE", raising=False)
     from ui.main_window import MainWindow

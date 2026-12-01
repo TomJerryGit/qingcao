@@ -1,14 +1,19 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """视觉回归基线存在性"""
+
 import os
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAMES = (
-    "window_dark_night.png", "window_light_clean.png",
-    "window_eye_protect.png", "window_high_contrast.png",
-    "panel_dark_night.png", "panel_light_clean.png",
-    "panel_eye_protect.png", "panel_high_contrast.png",
+    "window_dark_night.png",
+    "window_light_clean.png",
+    "window_eye_protect.png",
+    "window_high_contrast.png",
+    "panel_dark_night.png",
+    "panel_light_clean.png",
+    "panel_eye_protect.png",
+    "panel_high_contrast.png",
 )
 
 

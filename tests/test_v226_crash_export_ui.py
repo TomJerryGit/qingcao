@@ -1,5 +1,7 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """崩溃日志导出入口"""
+
+
 def test_crash_export_action(qapp, tmp_path):
     from PyQt5.QtWidgets import QAction, QFileDialog, QMessageBox
 

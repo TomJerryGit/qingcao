@@ -1,5 +1,7 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """可操作错误提示"""
+
+
 def test_suggestions():
     from ui.actionable_error import format_detail, suggestions_for
 

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """首次启动 5 分钟流程"""
+
 from PyQt5.QtWidgets import QLabel
 
 

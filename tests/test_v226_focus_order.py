@@ -1,5 +1,6 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """键盘焦点审计逻辑"""
+
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QPushButton, QWidget
 
@@ -15,4 +16,5 @@ def test_audit_detects_no_focus(qapp):
         issues = audit(w)
         assert any(x[0] == "no-focus" for x in issues)
     finally:
-        w.hide(); w.close()
+        w.hide()
+        w.close()

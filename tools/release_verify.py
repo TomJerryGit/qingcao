@@ -83,8 +83,7 @@ def verify_remote(tag, token, repo, download_sha=False, verify_sig=False):
                 if not keys:
                     return (False, "未找到信任公钥")
                 data = open(zp, "rb").read()
-                if not any(verify_ed25519(data, sig_text, [k["public"]])[0]
-                           for k in keys.values()):
+                if not any(verify_ed25519(data, sig_text, [k["public"]])[0] for k in keys.values()):
                     return (False, "Ed25519 签名校验失败")
     return (True, "OK assets=%d" % len(assets))
 

@@ -1,5 +1,7 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Lite 默认不加载第三方插件"""
+
+
 def test_third_party_policy(monkeypatch):
     import importlib
 
