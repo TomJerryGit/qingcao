@@ -854,5 +854,17 @@ python tools/check_lock.py --require-hashes
 第 3 步完成后，建议把 `python tools/check_lock.py --require-hashes` 加到
 `version-consistency` job（当前只跑不带 hash 的基础校验）。
 
+### P.2 删除死代码时被测试抓住的连带问题
+
+删掉 `app/sync.py` 后，`test_preferences_wiring.py::test_no_new_fake_switches`
+立刻变红：偏好项 `gist_id` 失去了唯一的读取者，成了"没有任何生产代码读取的
+假开关"。已把 `gist_id` 从 `DEFAULTS` 一并移除（并在清理记录里注明原因）。
+这正是该测试存在的意义 —— **死代码删除会制造孤儿配置**，仅靠 grep 引用是
+发现不了的。
+
+**验证**（`pytest -q` 全量，完全权限会话）：**1,538 passed / 5 skipped / 0 failed**
+（1,543 节点）。首次全量在 74% 处遇到既有的 Qt 原生崩溃（`0xC0000005`，
+崩溃前 0 失败），重跑即通过 —— 该崩溃与本轮改动无关，CI 用 3 分片可规避。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

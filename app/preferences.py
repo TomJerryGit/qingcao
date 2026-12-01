@@ -234,7 +234,6 @@ DEFAULTS: Dict[str, Any] = {
     "update_check_asked": False,
     "update_channel": "stable",  # stable / beta / dev
     "portable_mode": False,
-    "gist_id": "",
 }
 
 # ============================================================
@@ -254,9 +253,10 @@ DEFAULTS: Dict[str, Any] = {
 #   startup_delay_load      延迟加载：启动流程未使用
 #   delay_plugin_load       延迟加载插件：插件管理未使用
 #   delay_plugin_ms         延迟毫秒：同上
-#   config_sync             配置同步：同步由 app/sync.py 自管配置文件
-#   sync_provider           同步后端：同上（与 Preferences 脱钩）
-#   gist_token              Gist 令牌：同上（app/sync.py 用同名键读自己的配置）
+#   config_sync             配置同步：同步原型已删除（见附录 P）
+#   sync_provider           同步后端：同上（从未接线）
+#   gist_token              Gist 令牌：同上（原型已删除）
+#   gist_id                 Gist ID：同上（原型删除后成为孤儿，随之移除）
 #   encoding_confidence     编码置信度阈值：content_provider 硬编码
 #   follow_symlinks         跟随符号链接：从未实现
 #   restore_undo_history    恢复撤销历史：撤销栈未持久化（成本高，删除）
