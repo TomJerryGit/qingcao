@@ -540,6 +540,9 @@ class WindowHostAPI:
                 rec = self.remote_panels.get(pid)
                 if not rec:
                     return
+                if not _qt_alive(self.window) or not _qt_alive(dock):
+                    self.remote_panels.pop(pid, None)
+                    return
                 text = self.get_current_text()
                 try:
                     cb = rec["cb"]
@@ -555,7 +558,7 @@ class WindowHostAPI:
                 if rec.get("kind") in ("text", "markdown"):
                     widget = rec.get("text_widget")
                     body = result if isinstance(result, str) else str(result or "")
-                    if widget is not None:
+                    if _qt_alive(widget):
                         if rec.get("kind") == "markdown":
                             try:
                                 widget.document().setMarkdown(body)
@@ -566,13 +569,18 @@ class WindowHostAPI:
                     return
                 if isinstance(result, dict):
                     for k, label in rec["values"].items():
-                        if k in result:
+                        if k in result and _qt_alive(label):
                             label.setText(str(result[k]))
 
             timer = QTimer(dock)
             timer.timeout.connect(refresh)
             timer.start(1000)
             self.remote_panels[pid]["timer"] = timer
+            try:
+                dock.destroyed.connect(
+                    lambda *_: self.remote_panels.pop(pid, None))
+            except Exception:
+                pass
             refresh()
 
         self._bridge.submit(_create)
@@ -778,6 +786,18 @@ class WindowHostAPI:
     def log(self, message, level="info"):
         logger.info("[%s] %s", level, message)
         self._bridge.submit(lambda: self.window.statusBar().showMessage(str(message), 3000))
+        return True
+
+
+def _qt_alive(obj) -> bool:
+    """Qt 包装对象是否仍然有效（防止 deleteLater 后刷新导致访问冲突）。"""
+    if obj is None:
+        return False
+    try:
+        from PyQt5 import sip
+
+        return not sip.isdeleted(obj)
+    except Exception:
         return True
 
 
