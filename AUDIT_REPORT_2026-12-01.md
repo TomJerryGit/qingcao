@@ -796,3 +796,30 @@ GitHub Actions 的 bash 是 `-e` 模式，`cat` 失败即整步失败。也就�
 
 > 更正记录：先前一次提交（`07f95ca`）的说明里写"ruff 0.17.5"，系误判版本所致；
 > 实际统一使用的是 0.16.7，`lint.yml` 已钉回该版本。
+
+### O.5 最终 CI 结果（提交 `f2d99cd`）
+
+| 检查 | 结论 |
+|---|---|
+| `Lint & Test` → `lint`（ruff check + format） | ✅ **首次通过** |
+| `Lint & Test` → `version-consistency` | ✅ |
+| `Lint & Test` → `translations` | ✅ |
+| `Security Audit` → `pip-audit`（锁文件，阻断） | ✅ 42 秒通过，`No known vulnerabilities found` |
+| `Test Fallback (hosted)` → `test` | ✅ |
+| `Lint & Test` → `test`（Ubuntu，`continue-on-error: true`） | ❌ 退出码 1 —— **既有技术债，不阻断合并**（工作流注释明确"逐批修复 Linux 失败后移除 continue-on-error"） |
+
+**结论**：所有**阻断型**门禁均已通过。唯一红项是设计上允许失败的 Linux 测试任务；
+Windows 全量以本地实测为准（附录 N：1,533 passed / 5 skipped）。
+
+### O.6 本轮暴露的共性问题
+
+三个"永远绿"的写法被逐一纠正，它们共同掩盖了 CI 的真实状态：
+
+| 位置 | 写法 | 后果 |
+|---|---|---|
+| `security.yml` 锁文件审计 | `continue-on-error: true` + `\|\| true` | 审计从未真正执行 |
+| `security.yml` 报告读取 | 无条件 `cat` 可能不存在的文件 | 干净的构建也会失败 |
+| `lint.yml` 格式门禁 | 依赖从未格式化的文件 | 门禁自上线起从未通过 |
+
+建议后续统一排查（可作新审计项）：`grep -rn "|| true" .github/workflows`，
+逐个确认是"有意容错"还是"掩盖失败"。
