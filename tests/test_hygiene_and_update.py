@@ -73,9 +73,7 @@ def test_preferences_default_check_update_is_off():
 # ------------------------------------------------------------
 def test_no_global_popen_patch():
     main_src = open(os.path.join(ROOT, "app", "main_run.py"), encoding="utf-8").read()
-    assert "install_no_window_default()" not in main_src, (
-        "main_run 不应再安装全局 Popen 补丁"
-    )
+    assert "install_no_window_default()" not in main_src, "main_run 不应再安装全局 Popen 补丁"
 
     from core.subprocess_utils import hidden_kwargs, install_no_window_default
 

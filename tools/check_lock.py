@@ -49,12 +49,12 @@ def parse_requirements(text: str) -> list:
         if not m:
             continue
         name = m.group(1)
-        rest = line[len(name):].strip()
+        rest = line[len(name) :].strip()
         # 去掉 extras（[foo]）后再取版本约束
         if rest.startswith("["):
             close = rest.find("]")
             if close != -1:
-                rest = rest[close + 1:].strip()
+                rest = rest[close + 1 :].strip()
         out.append((name, rest, raw.strip()))
     return out
 
@@ -105,8 +105,7 @@ def check_lock(requirements_text: str, lock_text: str) -> list:
             spec = SpecifierSet(spec_text)
             if not spec.contains(Version(version), prereleases=True):
                 problems.append(
-                    "依赖 %r 锁定为 %s，不满足 %r（来源: %s）"
-                    % (name, version, spec_text, raw)
+                    "依赖 %r 锁定为 %s，不满足 %r（来源: %s）" % (name, version, spec_text, raw)
                 )
         except Exception as e:
             problems.append("依赖 %r 的版本约束无法解析: %s" % (name, e))
@@ -145,8 +144,10 @@ def main(argv=None) -> int:
         extra = sorted(set(locked) - direct)
         print("[check_lock] OK，%d 个直接依赖全部锁定" % len(direct))
         if extra:
-            print("[check_lock] 提示：lock 中另有 %d 个非直接依赖: %s"
-                  % (len(extra), ", ".join(extra)))
+            print(
+                "[check_lock] 提示：lock 中另有 %d 个非直接依赖: %s"
+                % (len(extra), ", ".join(extra))
+            )
     else:
         print("[check_lock] OK")
     return 0

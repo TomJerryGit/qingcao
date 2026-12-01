@@ -158,7 +158,9 @@ def sign_release_zip(zip_path: str):
                 "[release] 已启用强制签名（QINGCAO_REQUIRE_SIGNING=1），"
                 "但未配置 QINGCAO_PLUGIN_SIGN_KEY"
             )
-        print("[release] 未配置签名私钥，将发布未签名资产（建议在 CI 设 QINGCAO_REQUIRE_SIGNING=1）")
+        print(
+            "[release] 未配置签名私钥，将发布未签名资产（建议在 CI 设 QINGCAO_REQUIRE_SIGNING=1）"
+        )
         return None
     if not os.path.exists(zip_path):
         raise SystemExit("[release] 待签名文件不存在: %s" % zip_path)

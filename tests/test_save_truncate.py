@@ -184,8 +184,7 @@ class TestSaveGrowthAcrossBlocks:
             expected = new_text.encode("utf-8")
             size = p.stat().st_size
             assert size == len(expected), (
-                "保存后文件被截断：实际 %d 字节，期望 %d 字节（P0-1 回归）"
-                % (size, len(expected))
+                "保存后文件被截断：实际 %d 字节，期望 %d 字节（P0-1 回归）" % (size, len(expected))
             )
             assert _read_bytes(str(p)) == expected
         finally:

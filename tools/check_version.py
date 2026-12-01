@@ -124,8 +124,7 @@ def main(argv=None):
         elif _base(m.group(1)) != _base(version):
             problems.append(
                 "installer_version.iss MyAppVersion = %r，应为 %r"
-                "（重新运行 python build_installer.py 生成）"
-                % (m.group(1), version)
+                "（重新运行 python build_installer.py 生成）" % (m.group(1), version)
             )
         elif verbose:
             print("  OK  installer_version.iss = %s" % m.group(1))
