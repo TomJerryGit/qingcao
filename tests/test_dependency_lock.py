@@ -51,3 +51,28 @@ def test_check_lock_detects_unsatisfied_version():
 def test_check_lock_accepts_consistent_input():
     mod = _load_tool()
     assert mod.check_lock("requests>=2.0,<3\n", "requests==2.34.2\n") == []
+
+
+def test_parse_lock_handles_hash_continuations():
+    """pip-compile --generate-hashes 的 `\\` 续行 + --hash 行要能解析"""
+    mod = _load_tool()
+    lock = "requests==2.34.2 \\\n    --hash=sha256:aaa \\\n    --hash=sha256:bbb\npsutil==7.2.2\n"
+    versions = mod.parse_lock(lock)
+    assert versions["requests"] == "2.34.2"
+    assert versions["psutil"] == "7.2.2"
+
+    hashes = mod.parse_lock_hashes(lock)
+    assert hashes["requests"] == 2
+    assert hashes["psutil"] == 0
+
+
+def test_require_hashes_reports_missing():
+    mod = _load_tool()
+    problems = mod.check_lock("requests>=2.0\n", "requests==2.34.2\n", require_hashes=True)
+    assert any("--hash" in p for p in problems), problems
+
+
+def test_require_hashes_accepts_present():
+    mod = _load_tool()
+    lock = "requests==2.34.2 \\\n    --hash=sha256:abc\n"
+    assert mod.check_lock("requests>=2.0\n", lock, require_hashes=True) == []

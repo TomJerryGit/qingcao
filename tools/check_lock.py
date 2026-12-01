@@ -59,10 +59,31 @@ def parse_requirements(text: str) -> list:
     return out
 
 
-def parse_lock(text: str) -> dict:
-    """返回 {normalized_name: version}；无法解析的行忽略"""
-    out = {}
+def _logical_lines(text: str) -> list:
+    """把 `\\` 续行合并成逻辑行（pip-compile --generate-hashes 的输出格式）"""
+    out = []
+    buf = ""
     for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith("\\"):
+            buf += line[:-1] + " "
+            continue
+        buf += line
+        out.append(buf)
+        buf = ""
+    if buf:
+        out.append(buf)
+    return out
+
+
+def parse_lock(text: str) -> dict:
+    """返回 {normalized_name: version}；无法解析的行忽略
+
+    兼容 `pip-compile --generate-hashes` 产物：`--hash=...` 与 `\\` 续行
+    会被剔除，只取 `==` 后面的版本号。
+    """
+    out = {}
+    for raw in _logical_lines(text):
         line = raw.strip()
         if not line or line.startswith("#") or line.startswith("-"):
             continue
@@ -71,18 +92,37 @@ def parse_lock(text: str) -> dict:
             continue
         name, version = line.split("==", 1)
         name = _norm(name.split("[")[0])
-        version = version.strip()
+        version = version.strip().split()[0] if version.strip() else ""
         if name and version:
             out[name] = version
     return out
 
 
-def check_lock(requirements_text: str, lock_text: str) -> list:
-    """返回问题列表（空表示一致）"""
+def parse_lock_hashes(text: str) -> dict:
+    """返回 {normalized_name: hash 个数}（没有 hash 的为 0）"""
+    out = {}
+    for raw in _logical_lines(text):
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("-"):
+            continue
+        if "==" not in line:
+            continue
+        name = _norm(line.split("==", 1)[0].split("[")[0])
+        out[name] = len(re.findall(r"--hash=[A-Za-z0-9]+:", line))
+    return out
+
+
+def check_lock(requirements_text: str, lock_text: str, require_hashes: bool = False) -> list:
+    """返回问题列表（空表示一致）
+
+    `require_hashes=True` 时额外要求每个直接依赖都带 `--hash=`，
+    用于在 `pip-compile --generate-hashes` 之后把"可复现安装"锁死。
+    """
     problems = []
     lock = parse_lock(lock_text)
     if not lock:
         return ["requirements-lock.txt 中没有任何 `name==version` 行"]
+    hashes = parse_lock_hashes(lock_text) if require_hashes else {}
 
     try:
         from packaging.specifiers import SpecifierSet
@@ -97,6 +137,10 @@ def check_lock(requirements_text: str, lock_text: str) -> list:
             problems.append("依赖 %r 未出现在 requirements-lock.txt 中" % name)
             continue
         version = lock[key]
+        if require_hashes and not hashes.get(key):
+            problems.append(
+                "依赖 %r 在 requirements-lock.txt 中没有 `--hash=`（无法复现安装）" % name
+            )
         if not spec_text:
             continue
         if SpecifierSet is None:
@@ -116,6 +160,11 @@ def check_lock(requirements_text: str, lock_text: str) -> list:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument(
+        "--require-hashes",
+        action="store_true",
+        help="要求每个直接依赖都带 --hash=（用于 pip-compile --generate-hashes 之后）",
+    )
     args = ap.parse_args(argv)
 
     if not os.path.isfile(REQ_FILE):
@@ -130,7 +179,7 @@ def main(argv=None) -> int:
     with open(LOCK_FILE, encoding="utf-8") as f:
         lock_text = f.read()
 
-    problems = check_lock(req_text, lock_text)
+    problems = check_lock(req_text, lock_text, require_hashes=args.require_hashes)
     if problems:
         print("[check_lock] 发现 %d 处不一致:" % len(problems))
         for p in problems:

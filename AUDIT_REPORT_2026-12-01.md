@@ -823,3 +823,36 @@ Windows 全量以本地实测为准（附录 N：1,533 passed / 5 skipped）。
 
 建议后续统一排查（可作新审计项）：`grep -rn "|| true" .github/workflows`，
 逐个确认是"有意容错"还是"掩盖失败"。
+
+---
+
+## 附录 P：后续加固（架构余量 / 死代码 / 锁 hash / 生成物 / Linux 门禁）
+
+| 项 | 处置 | 效果 |
+|---|---|---|
+| **架构棘轮余量** | 抽出 `ui/plugin_installer.py`（`extract_plugin`）与 `core/document_draft.py::DocumentDraftMixin`（`_save_draft`/`delete_draft`） | `plugin_client.py` 1408 → **1317**；`document_core.py` 1407 → **1327**，各留 ~90 行余量 |
+| **`app/sync.py` 死代码** | 移除全部实现，保留 tombstone 说明；新增测试断言 `SyncManager`/`_encrypt_data` 不再存在 | 消除"接线即成漏洞"的隐患（base64+固定 XOR 假加密、远端名拼路径、无版本校验） |
+| **锁文件无 hash** | `check_lock.py` 支持 `\` 续行与 `--hash=` 解析，新增 `--require-hashes` 模式 | 生成 hash 后即可把"可复现安装"锁死；解析器不会因 hash 行误判版本 |
+| **`installer_version.iss` 被跟踪** | 加入 `.gitignore`（生成物，由 `build_installer.py` 产出、`check_version.py` 校验） | 避免生成物与源码版本再次漂移 |
+| **Ubuntu 测试全红却非阻断** | 新增**阻断** job `linux-import`：只跑 `pytest --collect-only` | 导入/语法/缺依赖类错误立刻让流水线变红；平台行为差异仍保留非阻断 |
+
+### P.1 需在本机执行的三条命令（沙箱无法完成）
+
+```powershell
+# 1) 取消跟踪生成物
+git -C D:\QingCaoEditor rm --cached installer_version.iss
+
+# 2) 彻底删除 tombstone（也可以保留，看团队偏好）
+git -C D:\QingCaoEditor rm app/sync.py
+
+# 3) 生成带 hash 的锁文件（需联网；会解析出完整依赖树，请 review 版本变化）
+pip install pip-tools
+pip-compile --generate-hashes --output-file requirements-lock.txt requirements.txt
+python tools/check_lock.py --require-hashes
+```
+
+第 3 步完成后，建议把 `python tools/check_lock.py --require-hashes` 加到
+`version-consistency` job（当前只跑不带 hash 的基础校验）。
+
+**验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
+`test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

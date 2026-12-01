@@ -94,3 +94,31 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           PYTEST_QT_API: pyqt5
         run: xvfb-run -a python -m pytest tests -q
+
+  # 审计 P：Ubuntu 全量测试因平台差异保留 continue-on-error，但**导入/收集
+  # 阶段的错误不允许被掩盖** —— 那类失败说明代码在 Linux 上根本跑不起来
+  # （缺依赖、语法/导入错误），与"平台行为差异"是两回事，因此单独设阻断。
+  linux-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libegl1 libxkbcommon-x11-0 libdbus-1-3 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libxkbcommon0 xvfb
+          pip install -r requirements-lock.txt
+          pip install pytest pytest-qt
+
+      - name: Collect tests (import errors are blocking)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTEST_QT_API: pyqt5
+        run: xvfb-run -a python -m pytest tests --collect-only -q

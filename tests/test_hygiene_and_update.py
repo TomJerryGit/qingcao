@@ -130,3 +130,23 @@ def test_untracked_junk_is_gitignored():
             errors="replace",
         )
         assert result.returncode == 0, "%s 未被 .gitignore 覆盖" % name
+
+
+def test_installer_version_is_gitignored():
+    """生成物不该入库：installer_version.iss 由 build_installer.py 生成"""
+    ignore = open(os.path.join(ROOT, ".gitignore"), encoding="utf-8").read()
+    assert "installer_version.iss" in ignore
+
+
+def test_sync_module_is_tombstone():
+    """app/sync.py 是不安全且未接线的原型，已移除实现（审计）
+
+    该文件允许被彻底删除（`git rm app/sync.py`），删除后本用例自动跳过。
+    """
+    try:
+        import app.sync as sync_mod
+    except ImportError:
+        return
+
+    for attr in ("SyncManager", "_encrypt_data", "_decrypt_data"):
+        assert not hasattr(sync_mod, attr), "app.sync.%s 不应再存在" % attr
