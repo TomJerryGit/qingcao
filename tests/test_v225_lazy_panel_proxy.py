@@ -15,7 +15,8 @@ def test_lazy_panel_attribute_proxy(qapp):
         win.close()
 
 
-def test_secondary_panels_prewarmed_after_events(qapp):
+def test_secondary_panels_prewarmed_after_events(qapp, monkeypatch):
+    monkeypatch.setenv("QINGCAO_LITE", "0")
     from ui.main_window import MainWindow
 
     win = MainWindow()
