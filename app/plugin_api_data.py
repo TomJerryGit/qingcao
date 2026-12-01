@@ -294,7 +294,10 @@ class DataMixin:
 
     def run_python(self, code: str) -> Optional[str]:
         """
-        在当前进程执行 Python 代码（危险，需谨慎）。
+        在**独立子进程**中执行 Python 代码（危险，需谨慎）。
+
+        实现见 `core/python_exec.run_python_code()`：以 `python -c` 启动
+        子进程并收集输出，**不是**在主进程内 `exec`。
 
         返回:
             输出字符串或 None

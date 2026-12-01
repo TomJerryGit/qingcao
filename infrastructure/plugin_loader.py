@@ -755,6 +755,12 @@ class PluginLoader(QObject):
 
             spec.state = PluginState.UNLOADED
 
+            # 断开引用：否则旧实例/模块/API 会被已注册的动作与回调保活，
+            # 热重载后同一插件出现两份实例、旧命令仍能执行（审计 4-7）。
+            spec.instance = None
+            spec.module = None
+            spec.api = None
+
             self.plugin_unloaded.emit(name)
 
             # 发布事件
@@ -823,6 +829,9 @@ class PluginLoader(QObject):
         new_spec = self._parse_plugin(directory, dir_name)
 
         if not new_spec:
+            with self._lock:
+                spec.state = PluginState.ERROR
+                spec.error = "重新加载失败：无法解析插件"
             return False
 
         # 加载
@@ -832,6 +841,11 @@ class PluginLoader(QObject):
                     self.specs[name] = new_spec
                 return True
 
+        # 失败：旧 spec 已在上面的 unload 里失效，不能以 UNLOADED 状态
+        # 留在列表中（界面会显示插件存在但永远不工作）—— 标成 ERROR。
+        with self._lock:
+            spec.state = PluginState.ERROR
+            spec.error = "重新加载失败（新代码加载/激活失败）"
         return False
 
     # ========================================================

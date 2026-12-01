@@ -51,6 +51,25 @@ from ui.mixins.status_bar_mixin import StatusBarMixin
 logger = logging.getLogger("QingCao")
 
 
+def withhold_dangerous_permissions(permissions):
+    """回退加载路径的权限切分：返回 (可授予, 被扣留)（审计 2-1）
+
+    PluginManager 不可用时会走"裸 loader"路径，那里**没有权限确认
+    对话框**。原先把 plugin.json 声明的权限全量授予，等于绕过了确认；
+    现在只放行非危险权限，网络/命令/终端/调试一律扣留。
+    """
+    try:
+        from core.plugin_risk import HIGH_RISK_PERMISSIONS
+
+        dangerous = set(HIGH_RISK_PERMISSIONS) | {"network"}
+    except Exception:
+        dangerous = {"process", "terminal", "debugger", "network"}
+    perms = [str(p) for p in (permissions or [])]
+    safe = [p for p in perms if p not in dangerous]
+    denied = sorted(set(perms) & dangerous)
+    return safe, denied
+
+
 class PluginsUIMixin:
     """插件加载 UI（从 MainWindow 抽取，v2.18）"""
 
@@ -144,8 +163,13 @@ class PluginsUIMixin:
             else:
                 loader = None
 
-            # 回退路径：PluginManager 不可用时仍用裸 loader，
-            # 但必须显式打印警告（无权限确认）
+            # 回退路径：PluginManager 不可用时仍用裸 loader。
+            #
+            # 安全（审计 2-1）：这条路径**没有权限确认对话框**，原先却把
+            # plugin.json 声明的权限全量授予（仅 `print` 一行日志，GUI 里
+            # 根本看不到）。现在只放行非危险权限，危险权限一律不授予，
+            # 并在加载后统一告知用户。
+            withheld_plugins = []
             if result is None:
                 print("[MainWindow] 警告：PluginManager 不可用，回退到无权限确认的加载路径")
                 loader = PluginLoader(plugin_dir=_plugin_dir)
@@ -154,14 +178,17 @@ class PluginsUIMixin:
                 def api_factory(spec):
                     try:
                         permissions = list(getattr(spec.meta, "permissions", []) or [])
-                        # 每个插件得到自己权限范围内的 API
+                        safe, denied = withhold_dangerous_permissions(permissions)
+                        if denied:
+                            withheld_plugins.append((spec.name, denied))
+                        # 每个插件只得到"已放行"的权限
                         api = PluginAPI(
                             self,
-                            permissions=permissions,
+                            permissions=safe,
                             plugin_name=spec.name,
                         )
                         # P0-3: 插件不得自行提权，宿主需要显式放行
-                        api.grant_permissions_by_host(permissions)
+                        api.grant_permissions_by_host(safe)
                         return api
                     except Exception as e:
                         print(f"[MainWindow] 创建 API 失败 ({spec.name}): {e}")
@@ -172,6 +199,9 @@ class PluginsUIMixin:
                     api_factory=api_factory,
                     auto_activate=True,
                 )
+
+                if withheld_plugins:
+                    self._warn_withheld_permissions(withheld_plugins)
 
             self.plugin_loader = loader
 
@@ -263,6 +293,36 @@ class PluginsUIMixin:
     def load_plugins(self):
         """公开接口：重新加载插件"""
         self._load_plugins()
+
+    def _warn_withheld_permissions(self, withheld):
+        """回退加载路径：告知用户哪些危险权限被扣留（审计 2-1）
+
+        这条路径没有权限确认对话框，因此危险权限一律不授予；但必须让用户
+        知道"某插件为什么用不了"，否则表现为功能静默消失。
+        """
+        try:
+            detail = "\n".join(
+                "  · %s：%s" % (name, ", ".join(perms)) for name, perms in withheld[:8]
+            )
+            more = "" if len(withheld) <= 8 else "\n  … 另有 %d 个" % (len(withheld) - 8)
+            text = (
+                "插件管理器不可用，已用降级方式加载插件，但**未授予**以下危险权限：\n\n"
+                "%s%s\n\n"
+                "相关功能（网络 / 执行命令 / 调试）将不可用。请重启编辑器；"
+                "若问题持续，请查看日志中的 PluginManager 错误。"
+                % (detail, more)
+            )
+
+            def _show():
+                try:
+                    QMessageBox.warning(self, "插件权限未确认", text)
+                except Exception:
+                    pass
+
+            # 延后到事件循环：加载过程本身可能处在启动/信号回调栈里
+            QTimer.singleShot(0, _show)
+        except Exception:
+            pass
 
     def reload_plugins(self):
         """重新加载插件"""

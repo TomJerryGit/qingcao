@@ -154,3 +154,25 @@ def test_add_action_accepts_none_slot_as_disabled_placeholder(qapp):
     act = win._add_action(menu, "占位", None, None)
     assert act is not None
     assert act.isEnabled() is False, "slot=None 的占位项应被禁用"
+
+
+def test_cleanup_unregisters_commands_from_palette(qapp):
+    """卸载插件时必须从命令面板注销命令（审计 4-7）
+
+    修复前 `cleanup()` 只 deleteLater 掉 QAction，`act_mgr` 里仍留着
+    同名条目 —— 命令面板会显示并调用已销毁的动作。
+    """
+    from PyQt5.QtWidgets import QMainWindow
+
+    from app.actions import ActionManager
+    from app.plugin_api import PluginAPI
+
+    win = QMainWindow()
+    win.act_mgr = ActionManager()
+    api = PluginAPI(win, permissions=["editor_read"], plugin_name="demo")
+
+    api.register_command("hello", lambda: None, "打招呼")
+    assert win.act_mgr.exists("plugin.demo.hello")
+
+    api.cleanup()
+    assert not win.act_mgr.exists("plugin.demo.hello"), "卸载后命令面板不应残留插件命令"

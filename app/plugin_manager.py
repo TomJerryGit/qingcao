@@ -32,6 +32,7 @@
 """
 
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -173,6 +174,11 @@ class PluginConfig:
         # 已确认权限的插件
         self.permission_confirmed: Set[str] = set()
 
+        # 已确认权限集合的指纹：{插件名: 权限集合指纹}
+        # 修复（P1-6）：只按插件名记"已确认"，插件更新后新增危险权限
+        # 会沿用旧批准而不再询问。现在按集合指纹比对，集合扩张即重新确认。
+        self.permission_fingerprints: Dict[str, str] = {}
+
         # 插件级配置
         self.plugin_settings: Dict[str, Dict[str, Any]] = {}
 
@@ -214,6 +220,15 @@ class PluginConfig:
         except Exception:
             self.plugin_settings = {}
 
+        try:
+            raw_fp = self.settings.value("permission_fingerprints", "{}", type=str)
+            data = json.loads(raw_fp) if raw_fp else {}
+            self.permission_fingerprints = (
+                {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+            )
+        except Exception:
+            self.permission_fingerprints = {}
+
     def save(self):
         """保存配置"""
         try:
@@ -230,6 +245,10 @@ class PluginConfig:
             self.settings.setValue(
                 "plugin_settings",
                 json.dumps(self.plugin_settings, ensure_ascii=False)
+            )
+            self.settings.setValue(
+                "permission_fingerprints",
+                json.dumps(self.permission_fingerprints, ensure_ascii=False)
             )
             self.settings.sync()
         except Exception as e:
@@ -248,14 +267,39 @@ class PluginConfig:
             self.explicitly_enabled.add(name)
         self.save()
 
-    def is_permission_confirmed(self, name: str) -> bool:
-        return name in self.permission_confirmed
+    @staticmethod
+    def _permission_fingerprint(permissions) -> str:
+        """权限集合指纹（顺序无关），用于识别"确认后权限被扩大"。"""
+        items = sorted({str(p) for p in (permissions or [])})
+        return hashlib.sha1(",".join(items).encode("utf-8")).hexdigest()[:16]
 
-    def set_permission_confirmed(self, name: str, confirmed: bool):
+    def is_permission_confirmed(self, name: str, permissions=None) -> bool:
+        """权限是否已被用户确认。
+
+        修复（P1-6）：原先只按插件名判断，插件更新后新增 `process` 这类
+        危险权限会沿用旧批准、不再询问。现在按权限集合指纹比对；旧配置
+        没有指纹时首次检查补记当前集合（迁移期保持既有授权）。
+        """
+        if name not in self.permission_confirmed:
+            return False
+        if permissions is None:
+            return True
+        fingerprint = self._permission_fingerprint(permissions)
+        stored = self.permission_fingerprints.get(name)
+        if not stored:
+            self.permission_fingerprints[name] = fingerprint
+            self.save()
+            return True
+        return stored == fingerprint
+
+    def set_permission_confirmed(self, name: str, confirmed: bool, permissions=None):
         if confirmed:
             self.permission_confirmed.add(name)
+            if permissions is not None:
+                self.permission_fingerprints[name] = self._permission_fingerprint(permissions)
         else:
             self.permission_confirmed.discard(name)
+            self.permission_fingerprints.pop(name, None)
         self.save()
 
     def get_plugin_setting(self, plugin_name: str,
@@ -273,6 +317,7 @@ class PluginConfig:
         self.disabled_plugins.clear()
         self.explicitly_enabled.clear()
         self.permission_confirmed.clear()
+        self.permission_fingerprints.clear()
         self.plugin_settings.clear()
         self.save()
 
@@ -838,7 +883,7 @@ class PluginManager(QObject):
             return True
 
         # 持久化已确认
-        if self.config.is_permission_confirmed(name):
+        if self.config.is_permission_confirmed(name, permissions):
             self._session_confirmed.add(name)
             return True
 
@@ -846,13 +891,13 @@ class PluginManager(QObject):
         dangerous = [p for p in permissions
                      if p in DANGEROUS_PERMISSIONS]
         if not dangerous:
-            self.config.set_permission_confirmed(name, True)
+            self.config.set_permission_confirmed(name, True, permissions)
             self._session_confirmed.add(name)
             return True
 
         # 自动确认模式
         if self.auto_confirm_dangerous:
-            self.config.set_permission_confirmed(name, True)
+            self.config.set_permission_confirmed(name, True, permissions)
             self._session_confirmed.add(name)
             return True
 
@@ -872,7 +917,7 @@ class PluginManager(QObject):
         try:
             from core.builtin_plugins import is_built_in
             if is_built_in(name):
-                self.config.set_permission_confirmed(name, True)
+                self.config.set_permission_confirmed(name, True, permissions)
                 self._session_confirmed.add(name)
                 print("[PluginManager] 内置插件 %s 自动授权: %s"
                       % (name, sorted(dangerous)))
@@ -888,7 +933,7 @@ class PluginManager(QObject):
             )
             if dlg.exec_() == QDialog.Accepted and dlg.approved:
                 if dlg.remember:
-                    self.config.set_permission_confirmed(name, True)
+                    self.config.set_permission_confirmed(name, True, permissions)
                 self._session_confirmed.add(name)
                 return True
             return False

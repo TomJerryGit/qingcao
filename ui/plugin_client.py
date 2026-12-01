@@ -33,6 +33,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -208,94 +209,33 @@ PERMISSION_DESCRIPTIONS = {
 
 
 def plugin_bytes_sha256(data: bytes) -> str:
-    """返回插件包 SHA256（小写十六进制）"""
-    return hashlib.sha256(data).hexdigest()
+    """返回插件包 SHA256（小写十六进制）—— 见 ui/plugin_security.py"""
+    from ui.plugin_security import plugin_bytes_sha256 as _sha
+
+    return _sha(data)
 
 
-def verify_plugin_signature(
-    data: bytes,
-    expected_hash: str = "",
-    signature: str = "",
-    signature_algo: str = "",
-    key_env: str = "QINGCAO_PLUGIN_SIGNING_KEY",
-) -> Tuple[bool, str]:
-    """校验插件包完整性/签名（v2.16：SHA256 + HMAC/Ed25519，fail closed）"""
-    actual = plugin_bytes_sha256(data)
-    if expected_hash and actual.lower() != expected_hash.lower():
-        return (False, "文件哈希校验失败")
-    if signature:
-        algo = (signature_algo or "").lower()
-        if algo == "ed25519":
-            from core.plugin_signature import verify_signature_envelope
-
-            return verify_signature_envelope(data, signature)
-        import hmac
-
-        key = os.environ.get(key_env, "")
-        if not key:
-            return (False, "未配置签名密钥（%s），拒绝安装" % key_env)
-        expected = hmac.new(key.encode("utf-8"), actual.encode("ascii"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, signature.lower()):
-            return (False, "签名校验失败")
-    return (True, "ok")
-
-
-def plugin_signature_status(info) -> str:
-    """市场 UI 用：插件安全状态文本（v2.16）"""
-    try:
-        from core.plugin_signature import is_revoked
-
-        if is_revoked(getattr(info, "name", "")):
-            return "已吊销"
-    except Exception:
-        pass
-    algo = (getattr(info, "signature_algo", "") or "").lower()
-    if not getattr(info, "signature", ""):
-        return "未签名（仅 SHA256 校验和）" if getattr(info, "file_hash", "") else "无签名"
-    if algo == "ed25519":
-        return "Ed25519 签名"
-    return "HMAC 签名"
-
-
-SECURITY_FILTERS = [
-    ("all", "全部安全状态"),
-    ("ed25519", "仅 Ed25519 签名"),
-    ("hmac", "仅 HMAC 签名"),
-    ("sha256", "仅 SHA256 校验和"),
-    ("unsigned", "未签名"),
-    ("revoked", "已吊销"),
-]
-
-
-def plugin_security_bucket(info) -> str:
-    """安全状态分类（v2.17 市场筛选）"""
-    try:
-        from core.plugin_signature import is_revoked
-
-        if is_revoked(getattr(info, "name", "")):
-            return "revoked"
-    except Exception:
-        pass
-    algo = (getattr(info, "signature_algo", "") or "").lower()
-    if not getattr(info, "signature", ""):
-        return "sha256" if getattr(info, "file_hash", "") else "unsigned"
-    return "ed25519" if algo == "ed25519" else "hmac"
-
-
-def plugin_source_badge(info) -> str:
-    """来源徽章：官方 / 本地 / 第三方（v2.17）"""
-    if getattr(info, "installed", False):
-        return "本地"
-    if getattr(info, "verified", False) or getattr(info, "featured", False):
-        return "官方"
-    return "第三方"
-
-
-def filter_plugins_by_security(plugins, mode):
-    """按安全状态筛选插件列表（v2.17）"""
-    if not mode or mode == "all":
-        return list(plugins)
-    return [p for p in plugins if plugin_security_bucket(p) == mode]
+# ------------------------------------------------------------
+# 远端输入校验（注册表是可编辑的不可信数据）
+# ------------------------------------------------------------
+# 实现已抽到 `ui/plugin_input_validation.py` / `ui/plugin_security.py`
+# （单文件规模门禁）；这里把名字导入回本模块命名空间，保持既有调用点
+# 与测试的导入路径不变。
+from ui.plugin_input_validation import (  # noqa: E402
+    is_safe_dependency,
+    is_safe_plugin_name,
+    is_within,
+    resolve_registry_tls,
+    unsafe_zip_member,
+)
+from ui.plugin_security import (  # noqa: E402
+    SECURITY_FILTERS,
+    filter_plugins_by_security,
+    plugin_security_bucket,
+    plugin_signature_status,
+    plugin_source_badge,
+    verify_plugin_signature,
+)
 
 
 def build_market_catalog(plugin_root: str) -> Dict[str, Any]:
@@ -522,18 +462,10 @@ class PluginStoreClient:
 
         # 鉴权/TLS（v2.18.x P3）
         self.registry_token = os.environ.get("QINGCAO_REGISTRY_TOKEN", "")
-        _env_tls = os.environ.get("QINGCAO_REGISTRY_VERIFY_TLS")
-        if _env_tls is not None:
-            self.verify_tls = _env_tls != "0"
-        else:
-            try:
-                from PyQt5.QtCore import QSettings
 
-                self.verify_tls = QSettings("QingCao", "Editor").value(
-                    "registry_verify_tls", True, type=bool
-                )
-            except Exception:
-                self.verify_tls = True
+        # 安全（审计 2-7）：注册表下发的是**可执行代码**（插件包），
+        # 因此 TLS 校验不允许被关闭；历史开关会被忽略并告警。
+        self.verify_tls = resolve_registry_tls()
 
         # 缓存
         self._registry_cache: Optional[Dict[str, Any]] = None
@@ -559,7 +491,9 @@ class PluginStoreClient:
             try:
                 import requests
 
-                resp = requests.get(target, timeout=timeout, headers=self._registry_headers())
+                resp = requests.get(
+                    target, timeout=timeout, headers=self._registry_headers(target)
+                )
                 if resp.status_code == 200:
                     return resp.content
             except Exception:
@@ -567,7 +501,7 @@ class PluginStoreClient:
             try:
                 import urllib.request
 
-                req = urllib.request.Request(target, headers=self._registry_headers())
+                req = urllib.request.Request(target, headers=self._registry_headers(target))
                 with urllib.request.urlopen(req, timeout=timeout) as f:
                     return f.read()
             except Exception:
@@ -654,8 +588,13 @@ class PluginStoreClient:
 
         return None
 
-    def _registry_headers(self) -> Dict[str, str]:
-        """注册表请求头（Token 鉴权，v2.18.x P3）"""
+    def _registry_headers(self, url: str = "") -> Dict[str, str]:
+        """注册表请求头（Token 鉴权，v2.18.x P3）
+
+        修复（P1-5）：Token 只发给与 `registry_url` **同源**的地址。
+        回退列表里有 jsDelivr / gitee / statically 等第三方域，原先
+        每个请求都带 Bearer，等于把用户自建注册表的令牌泄漏给它们。
+        """
         token = self.registry_token or os.environ.get("QINGCAO_REGISTRY_TOKEN", "")
         if not token:
             try:
@@ -664,7 +603,17 @@ class PluginStoreClient:
                 token = QSettings("QingCao", "Editor").value("registry_token", "", type=str) or ""
             except Exception:
                 token = ""
-        return {"Authorization": "Bearer %s" % token} if token else {}
+        if not token:
+            return {}
+        if url:
+            try:
+                target = urlparse(url)
+                registry = urlparse(self.registry_url or "")
+                if (target.scheme, target.netloc) != (registry.scheme, registry.netloc):
+                    return {}
+            except Exception:
+                return {}
+        return {"Authorization": "Bearer %s" % token}
 
     def _download_json(self, url: str) -> Optional[Dict[str, Any]]:
         """下载 JSON"""
@@ -674,7 +623,7 @@ class PluginStoreClient:
             resp = requests.get(
                 url,
                 timeout=DOWNLOAD_TIMEOUT,
-                headers=self._registry_headers(),
+                headers=self._registry_headers(url),
                 verify=self.verify_tls,
             )
             if resp.status_code == 200:
@@ -950,6 +899,7 @@ class PluginStoreClient:
         info: PluginInfo,
         progress_callback: Optional[Callable[[int, str], None]] = None,
         install_deps: bool = True,
+        allow_unverified: bool = False,
     ) -> Tuple[bool, str]:
         """
         安装插件。
@@ -966,6 +916,13 @@ class PluginStoreClient:
             progress_callback(0, "准备安装...")
 
         try:
+            # 注册表字段不可信：名字会参与路径拼接，先校验再下载/落盘
+            if not is_safe_plugin_name(info.name):
+                return (
+                    False,
+                    "插件名不合法：%r（仅允许字母、数字、下划线和短横线）" % (info.name,),
+                )
+
             # 检查下载地址
             if not info.download_url:
                 return (False, "缺少下载地址")
@@ -979,6 +936,8 @@ class PluginStoreClient:
                 return (False, "下载失败")
 
             # 校验哈希/签名（v2.15.x P3）
+            # 修复（P1-3）：原先"既无 file_hash 也无 signature"会整段跳过校验，
+            # 直接解压并加载远程代码；现在必须由调用方显式确认才放行。
             if info.file_hash or getattr(info, "signature", ""):
                 if progress_callback:
                     progress_callback(40, "校验中...")
@@ -991,6 +950,12 @@ class PluginStoreClient:
                 )
                 if not ok:
                     return (False, msg)
+            elif not allow_unverified:
+                return (
+                    False,
+                    "该插件未提供 SHA256 校验和或签名，无法校验完整性；"
+                    "请在确认来源可信后允许未校验安装。",
+                )
 
             # 安装依赖
             if install_deps and info.dependencies:
@@ -1072,7 +1037,10 @@ class PluginStoreClient:
             return (False, f"卸载失败: {e}")
 
     def update_plugin(
-        self, info: PluginInfo, progress_callback: Optional[Callable[[int, str], None]] = None
+        self,
+        info: PluginInfo,
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+        allow_unverified: bool = False,
     ) -> Tuple[bool, str]:
         """
         更新插件。
@@ -1084,6 +1052,9 @@ class PluginStoreClient:
             return (False, "无需更新")
 
         # 先卸载再安装
+        # 修复：backup_dir 原先只在下面的 if 内赋值，安装失败时
+        # `os.path.exists(backup_dir)` 会抛 NameError（回滚路径直接炸掉）。
+        backup_dir = ""
         if info.local_path and os.path.exists(info.local_path):
             # 移动到备份
             backup_dir = os.path.join(self.cache_dir, "backup", f"{info.name}_{int(time.time())}")
@@ -1095,7 +1066,9 @@ class PluginStoreClient:
                 pass
 
         # 安装新版本
-        success, msg = self.install_plugin(info, progress_callback)
+        success, msg = self.install_plugin(
+            info, progress_callback, allow_unverified=allow_unverified
+        )
 
         if not success:
             # 回滚
@@ -1202,9 +1175,18 @@ class PluginStoreClient:
     # 依赖安装
     # --------------------------------------------------------
     def _install_dependencies(self, dependencies: List[str]) -> Tuple[bool, str]:
-        """安装 Python 依赖"""
+        """安装 Python 依赖
+
+        依赖声明来自远端注册表，必须先过白名单：`pip install` 接受
+        `--index-url`、`--trusted-host` 和直接 URL（会下载并执行构建后端），
+        等于把"安装插件"变成"注册表可控的代码执行"。
+        """
         if not dependencies:
             return (True, "")
+
+        bad = [d for d in dependencies if not is_safe_dependency(d)]
+        if bad:
+            return (False, "依赖声明不合法，已拒绝安装：%s" % ", ".join(map(str, bad[:5])))
 
         try:
             import subprocess
@@ -1233,7 +1215,7 @@ class PluginStoreClient:
             resp = requests.get(
                 url,
                 timeout=DOWNLOAD_TIMEOUT,
-                headers=self._registry_headers(),
+                headers=self._registry_headers(url),
                 verify=self.verify_tls,
                 stream=True,
             )
@@ -1251,7 +1233,7 @@ class PluginStoreClient:
             import urllib.request
 
             try:
-                _req = urllib.request.Request(url, headers=self._registry_headers())
+                _req = urllib.request.Request(url, headers=self._registry_headers(url))
                 with urllib.request.urlopen(_req, timeout=DOWNLOAD_TIMEOUT) as f:
                     return f.read()
             except Exception:
@@ -1267,6 +1249,8 @@ class PluginStoreClient:
         self, data: bytes, target_dir: str, plugin_name: str, plugin_type: str
     ) -> Tuple[bool, str]:
         """解压插件包"""
+        if not is_safe_plugin_name(plugin_name):
+            return (False, "插件名不合法：%r" % (plugin_name,))
         try:
             # 写入临时文件
             with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tmp:
@@ -1279,6 +1263,12 @@ class PluginStoreClient:
                     # 检查压缩包结构
                     names = zf.namelist()
 
+                    # 成员名先整体过滤：绝对路径/盘符/`..` 一律拒绝。
+                    # 不依赖解压实现内部的清洗行为（zipfile 的净化随版本变化）。
+                    for _n in names:
+                        if unsafe_zip_member(_n):
+                            return (False, "压缩包含非法路径：%s" % str(_n)[:80])
+
                     # 判断是否包含顶层目录
                     top_level = set()
                     for name in names:
@@ -1289,6 +1279,10 @@ class PluginStoreClient:
                     # 如果只有一个顶层目录且是插件名，则解压后移动
                     if len(top_level) == 1:
                         top_dir = list(top_level)[0]
+                        # 顶层目录名同样不可信：若取到 `..`，
+                        # 下面的 shutil.move 会从临时目录的父目录搬东西
+                        if not is_safe_plugin_name(top_dir):
+                            return (False, "压缩包顶层目录名不合法：%r" % (top_dir,))
                         if top_dir == plugin_name or top_dir.endswith("/"):
                             # 直接解压到 target_dir
                             extract_dir = target_dir
@@ -1297,6 +1291,8 @@ class PluginStoreClient:
                             extract_dir = tempfile.mkdtemp()
                             zf.extractall(extract_dir)
                             final_dir = os.path.join(target_dir, plugin_name)
+                            if not is_within(target_dir, final_dir):
+                                return (False, "目标路径越界")
 
                             if os.path.exists(final_dir):
                                 shutil.rmtree(final_dir)
@@ -1304,7 +1300,10 @@ class PluginStoreClient:
                             shutil.move(os.path.join(extract_dir, top_dir), final_dir)
                             shutil.rmtree(extract_dir, ignore_errors=True)
 
-                            os.unlink(tmp_path)
+                            # 这里不能再 unlink 临时 zip：`with zipfile.ZipFile(...)`
+                            # 仍持有句柄，Windows 上必然 WinError 32（另一个程序正在
+                            # 使用此文件）→ 整个安装被 except 吞成"解压失败"。
+                            # 清理统一由下面的 finally 负责。
                             return (True, "")
 
                     # 解压到目标目录
@@ -1320,13 +1319,15 @@ class PluginStoreClient:
                     else:
                         # 插件解压到子目录
                         extract_to = os.path.join(target_dir, plugin_name)
+                        if not is_within(target_dir, extract_to):
+                            return (False, "目标路径越界")
                         if os.path.exists(extract_to):
                             shutil.rmtree(extract_to)
                         os.makedirs(extract_to, exist_ok=True)
 
                         for name in names:
-                            # 安全检查：防止路径穿越
-                            if ".." in name or name.startswith("/"):
+                            # 双保险：成员名已在上面整体校验过
+                            if unsafe_zip_member(name):
                                 continue
                             zf.extract(name, extract_to)
 

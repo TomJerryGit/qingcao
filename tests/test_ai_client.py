@@ -609,3 +609,55 @@ class TestTokenTiers:
         c = AI.ClaudeClient(api_key="k", max_tokens=4096)
         c.chat_stream("q", max_tokens=AI.tokens_for("short"))
         assert rec.payload["max_tokens"] == AI.TOKEN_TIERS["short"]
+
+
+# ---------------------------------------------------------------------------
+# API Key 存储（P1-4 回归）
+#
+# 修复前 AI 配置对话框无条件把 Key 明文写进 QSettings（Windows 即注册表），
+# 且 SecureStorage 降级明文的警告没有任何订阅者。
+# ---------------------------------------------------------------------------
+def test_persist_api_key_uses_secure_storage(monkeypatch):
+    import core.secure_storage as ss
+    from plugins.ai_assistant import ai_config_dialog as dlg
+
+    calls = {}
+
+    class _FakeStorage:
+        is_secure = True
+
+        def save(self, key, value):
+            calls[key] = value
+            return True
+
+        def delete(self, key):
+            calls["deleted"] = key
+            return True
+
+    monkeypatch.setattr(ss, "get_secure_storage", lambda: _FakeStorage())
+
+    assert dlg.persist_api_key("sk-test") is True
+    assert calls["ai_api_key"] == "sk-test"
+
+    calls.clear()
+    assert dlg.persist_api_key("") is True
+    assert calls.get("deleted") == "ai_api_key"
+
+
+def test_persist_api_key_reports_plaintext_fallback(monkeypatch):
+    """无安全后端时必须返回 False，让调用方提示用户，而不是静默写明文"""
+    import core.secure_storage as ss
+    from plugins.ai_assistant import ai_config_dialog as dlg
+
+    class _FakeStorage:
+        is_secure = False
+
+        def save(self, key, value):
+            raise AssertionError("无安全后端时不应调用 save")
+
+        def delete(self, key):
+            raise AssertionError("无安全后端时不应调用 delete")
+
+    monkeypatch.setattr(ss, "get_secure_storage", lambda: _FakeStorage())
+
+    assert dlg.persist_api_key("sk-test") is False

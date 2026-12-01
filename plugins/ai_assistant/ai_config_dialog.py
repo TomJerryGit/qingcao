@@ -5,6 +5,26 @@
 from .ai_common import *  # noqa: F401,F403,F405
 
 
+def persist_api_key(api_key: str) -> bool:
+    """把 API Key 写入系统密钥环，返回是否"已加密保存"。
+
+    返回 False 表示当前环境没有可用的安全后端（或写入失败），
+    调用方必须在降级保存时显式告知用户，而不是静默写明文。
+    """
+    try:
+        from core.secure_storage import get_secure_storage
+
+        storage = get_secure_storage()
+        if not storage.is_secure:
+            return False
+        if api_key:
+            return bool(storage.save("ai_api_key", api_key))
+        storage.delete("ai_api_key")
+        return True
+    except Exception:
+        return False
+
+
 class AIConfigDialog(QDialog):
     """
     AI 配置对话框。
@@ -213,9 +233,19 @@ class AIConfigDialog(QDialog):
         try:
             settings = QSettings("QingCao", "AI")
             provider = settings.value("provider", "openai", type=str)
-            api_key = settings.value("api_key", "", type=str)
             model = settings.value("model", "", type=str)
             base_url = settings.value("base_url", "", type=str)
+
+            # API Key 优先从系统密钥环读取；读不到再回退旧版明文（兼容历史配置）
+            api_key = ""
+            try:
+                from core.secure_storage import load_secret
+
+                api_key = load_secret("ai_api_key", "") or ""
+            except Exception:
+                api_key = ""
+            if not api_key:
+                api_key = settings.value("api_key", "", type=str)
 
             # 选中 provider
             for i in range(self.provider_combo.count()):
@@ -381,7 +411,6 @@ class AIConfigDialog(QDialog):
         try:
             settings = QSettings("QingCao", "AI")
             settings.setValue("provider", provider)
-            settings.setValue("api_key", api_key)
             settings.setValue("model", model)
             settings.setValue("base_url", base_url)
             # 结果缓存开关
@@ -391,7 +420,27 @@ class AIConfigDialog(QDialog):
                 settings.setValue("privacy_mode", self.privacy_check.isChecked())
             except Exception:
                 pass
+
+            # API Key 优先存入系统密钥环（P1-4：原先无条件明文写 QSettings）
+            key_encrypted = persist_api_key(api_key)
+
+            if key_encrypted:
+                # 清掉历史明文，避免同一个 Key 同时留在注册表里
+                try:
+                    settings.remove("api_key")
+                except Exception:
+                    pass
+            else:
+                settings.setValue("api_key", api_key)
+
             settings.sync()
+
+            if api_key and not key_encrypted:
+                QMessageBox.warning(
+                    self, "密钥未加密保存",
+                    "当前环境没有可用的系统密钥环，API Key 只能以明文保存在本机配置中。\n\n"
+                    "安装 keyring 后重新保存即可改为加密存储：pip install keyring",
+                )
 
             QMessageBox.information(self, "保存成功", "AI 配置已保存")
             self.accept()

@@ -79,6 +79,9 @@ class PluginAPI(
         self._registered_shortcuts: List[QAction] = []
         self._event_connections: List[Tuple[Any, Callable]] = []
         self._registered_commands: Dict[str, Callable] = {}
+        # 注册进命令面板的动作名（`plugin.<插件>.<命令>`），卸载时据此注销。
+        # 审计 4-7：原先只删 QAction 不注销，命令面板会留下悬空动作。
+        self._registered_command_ids: List[str] = []
         self._registered_lexers: Dict[str, Any] = {}
         self._registered_lsp: Dict[str, List[str]] = {}
 
@@ -309,6 +312,23 @@ class PluginAPI(
         # 清理事件连接
         try:
             self._cleanup_event_connections()
+        except Exception:
+            pass
+
+        # 清理命令面板注册（必须在删除 QAction 之前注销，否则面板里
+        # 会残留指向已销毁对象的动作 —— 审计 4-7）
+        try:
+            mgr = getattr(self.win, "act_mgr", None) if self.win is not None else None
+            if mgr is not None:
+                for cmd_id in list(getattr(self, "_registered_command_ids", [])):
+                    try:
+                        mgr.unregister(cmd_id)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        try:
+            self._registered_command_ids.clear()
         except Exception:
             pass
 

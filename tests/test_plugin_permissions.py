@@ -168,3 +168,76 @@ class TestBuiltinPluginsDeclareDialog:
                 if "self.api.win" in f.read():
                     offenders.append(os.path.relpath(path, root))
         assert offenders == [], "仍在使用弃用 api.win: %s" % offenders
+
+
+def test_permission_confirmation_invalidated_when_permissions_grow():
+    """插件更新后新增危险权限必须重新确认（P1-6 回归）
+
+    修复前确认状态只按插件名记录：用户批准过 `editor_read` 的插件，
+    在市场更新后声明 `process` 也会被自动放行。
+    """
+    from app.plugin_manager import PluginConfig
+
+    cfg = object.__new__(PluginConfig)
+    cfg.permission_confirmed = {"demo_plugin"}
+    cfg.permission_fingerprints = {}
+    cfg.save = lambda: None
+
+    # 旧配置没有指纹：首次检查承认当前集合，并补记指纹（迁移）
+    assert cfg.is_permission_confirmed("demo_plugin", ["editor_read"]) is True
+    # 同一集合仍视为已确认（顺序不影响）
+    assert cfg.is_permission_confirmed("demo_plugin", ["editor_read"]) is True
+    # 集合扩大（新增 process）→ 必须重新确认
+    assert cfg.is_permission_confirmed("demo_plugin", ["editor_read", "process"]) is False
+    # 未确认的插件名仍然拒绝
+    assert cfg.is_permission_confirmed("other_plugin", ["editor_read"]) is False
+
+
+def test_set_permission_confirmed_records_fingerprint():
+    from app.plugin_manager import PluginConfig
+
+    cfg = object.__new__(PluginConfig)
+    cfg.permission_confirmed = set()
+    cfg.permission_fingerprints = {}
+    cfg.save = lambda: None
+
+    cfg.set_permission_confirmed("p", True, ["editor_read", "process"])
+    assert cfg.is_permission_confirmed("p", ["editor_read", "process"]) is True
+    assert cfg.is_permission_confirmed("p", ["editor_read"]) is False
+
+    cfg.set_permission_confirmed("p", False)
+    assert cfg.is_permission_confirmed("p") is False
+    assert "p" not in cfg.permission_fingerprints
+
+
+def test_withhold_dangerous_permissions():
+    """回退加载路径必须扣留危险权限（审计 2-1）"""
+    from ui.mixins.plugins_ui_mixin import withhold_dangerous_permissions
+
+    safe, denied = withhold_dangerous_permissions(
+        ["editor_read", "network", "process", "dialog", "terminal", "debugger"]
+    )
+    assert safe == ["editor_read", "dialog"]
+    assert denied == ["debugger", "network", "process", "terminal"]
+
+
+def test_fallback_withheld_permissions_warns_user(qapp, monkeypatch):
+    """回退路径扣留权限后必须弹窗告知，而不是只在控制台 print（审计 2-1）"""
+    from PyQt5.QtWidgets import QMainWindow
+
+    import ui.mixins.plugins_ui_mixin as mod
+
+    shown = []
+    monkeypatch.setattr(
+        mod.QMessageBox,
+        "warning",
+        staticmethod(lambda *args, **kwargs: shown.append(args)),
+    )
+
+    win = QMainWindow()
+    mod.PluginsUIMixin._warn_withheld_permissions(win, [("demo", ["network"])])
+
+    assert shown == [], "弹窗应延后到事件循环，避免嵌在加载回调栈里"
+    qapp.processEvents()
+    assert shown, "扣留权限后必须告知用户"
+    assert "demo" in str(shown[0]) and "network" in str(shown[0])

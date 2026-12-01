@@ -164,13 +164,19 @@ class EventMixin:
             # 所以这是**首次运行 100% 复现**的隐蔽缺陷。
             mgr = getattr(self.win, "act_mgr", None)
             if mgr is not None:
+                command_id = f"plugin.{self.plugin_name}.{name}"
                 mgr.register(
-                    f"plugin.{self.plugin_name}.{name}",
+                    command_id,
                     action,
                     None,
                     category="插件",
                     description=description,
                 )
+                # 记下来，卸载时从命令面板注销（审计 4-7）
+                try:
+                    self._registered_command_ids.append(command_id)
+                except Exception:
+                    pass
             self._registered_actions.append(action)
         except Exception:
             pass

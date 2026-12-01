@@ -751,17 +751,31 @@ class PluginStoreDialog(QDialog):
     # 操作处理
     # --------------------------------------------------------
     def _on_install(self, info: PluginInfo):
-        """
-                # 兼容性门控：不兼容直接拒绝（与更新器后端门控一致）
-                _ok, _reason = check_plugin_compatibility(info)
-                if not _ok:
-                    QMessageBox.warning(
-                        self, "不兼容",
-                        "该插件与当前版本不兼容，已取消：\n\n" + _reason)
-                    return
-        安装插件"""
+        """安装插件"""
+        # 兼容性门控：不兼容直接拒绝（与更新器后端门控一致）
+        # 修复：这段逻辑原先落在 docstring 里（`"""` 未闭合前），从未执行。
+        _ok, _reason = check_plugin_compatibility(info)
+        if not _ok:
+            QMessageBox.warning(
+                self, "不兼容",
+                "该插件与当前版本不兼容，已取消：\n\n" + _reason)
+            return
+
         if not self._confirm_risk(info, "安装"):
             return
+
+        # 未提供哈希/签名的包无法校验完整性：不再静默安装，必须显式确认
+        allow_unverified = False
+        if not (getattr(info, "file_hash", "") or getattr(info, "signature", "")):
+            reply = QMessageBox.question(
+                self, "无法校验插件完整性",
+                "该插件条目没有提供 SHA256 校验和或签名，"
+                "下载到的代码无法被验证。\n\n"
+                "仅当你确认它来自可信作者时才应继续。是否继续安装？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if reply != QMessageBox.Yes:
+                return
+            allow_unverified = True
 
         # 检查依赖
         satisfied, missing = info.get_dependency_status()
@@ -791,7 +805,9 @@ class PluginStoreDialog(QDialog):
                 return
 
         # 执行安装
-        success, msg = self.client.install_plugin(info, progress_callback=on_progress)
+        success, msg = self.client.install_plugin(
+            info, progress_callback=on_progress, allow_unverified=allow_unverified
+        )
 
         progress_dlg.close()
 
@@ -852,17 +868,31 @@ class PluginStoreDialog(QDialog):
             QMessageBox.critical(self, "卸载失败", msg)
 
     def _on_update(self, info: PluginInfo):
-        """
-                # 兼容性门控：不兼容直接拒绝（与更新器后端门控一致）
-                _ok, _reason = check_plugin_compatibility(info)
-                if not _ok:
-                    QMessageBox.warning(
-                        self, "不兼容",
-                        "该插件与当前版本不兼容，已取消：\n\n" + _reason)
-                    return
-        更新插件"""
+        """更新插件"""
+        # 修复：同 _on_install，兼容性门控原先写在 docstring 里，从未执行。
+        _ok, _reason = check_plugin_compatibility(info)
+        if not _ok:
+            QMessageBox.warning(
+                self, "不兼容",
+                "该插件与当前版本不兼容，已取消：\n\n" + _reason)
+            return
+
         if not self._confirm_risk(info, "更新"):
             return
+
+        # 未提供哈希/签名的更新包无法校验完整性：必须显式确认
+        allow_unverified = False
+        if not (getattr(info, "file_hash", "") or getattr(info, "signature", "")):
+            reply = QMessageBox.question(
+                self, "无法校验插件完整性",
+                "该插件条目没有提供 SHA256 校验和或签名，"
+                "更新包无法被验证。\n\n"
+                "仅当你确认它来自可信作者时才应继续。是否继续更新？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if reply != QMessageBox.Yes:
+                return
+            allow_unverified = True
+
         progress_dlg = InstallProgressDialog(info.display_title, self)
         progress_dlg.show()
 
@@ -870,7 +900,9 @@ class PluginStoreDialog(QDialog):
             progress_dlg.update_progress(value, status)
             QApplication.processEvents()
 
-        success, msg = self.client.update_plugin(info, progress_callback=on_progress)
+        success, msg = self.client.update_plugin(
+            info, progress_callback=on_progress, allow_unverified=allow_unverified
+        )
 
         progress_dlg.close()
 
