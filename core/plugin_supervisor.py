@@ -9,6 +9,7 @@ import threading
 
 from core import sandbox_rpc as rpc
 from core.plugin_host import CapabilityBroker
+from core.subprocess_utils import hidden_kwargs
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -64,6 +65,8 @@ class PluginProcess:
             bufsize=1,
             cwd=ROOT,
             env=env,
+            # 审计 2-8：按需传入，不再全局替换 subprocess.Popen
+            **hidden_kwargs(),
         )
         self._thread = threading.Thread(target=self._reader, daemon=True)
         self._thread.start()
@@ -84,6 +87,14 @@ class PluginProcess:
             self._send(rpc.notification("host.shutdown"))
         except Exception:
             pass
+        # 修复（审计 4-3）：关闭 stdin 让读取线程读到 EOF 自然退出。
+        # 原来只 `join(timeout=1)`，线程若正卡在 broker.dispatch 里会存活，
+        # 并在子进程已死后继续向它发消息。
+        try:
+            if self.proc.stdin is not None:
+                self.proc.stdin.close()
+        except Exception:
+            pass
         try:
             self.proc.wait(timeout=2)
         except Exception:
@@ -96,7 +107,7 @@ class PluginProcess:
         for th in (self._thread, getattr(self, "_stderr_thread", None)):
             try:
                 if th is not None and th.is_alive():
-                    th.join(timeout=1)
+                    th.join(timeout=3)
             except Exception:
                 pass
 
@@ -120,8 +131,10 @@ class PluginProcess:
             raise rpc.RpcError(err.get("code", -32000), err.get("message", "error"))
         return msg.get("result")
 
-    def invoke_callback(self, callback_id, *args):
-        return self.request_child("host.callback", {"id": callback_id, "args": list(args)})
+    def invoke_callback(self, callback_id, *args, timeout=None):
+        return self.request_child(
+            "host.callback", {"id": callback_id, "args": list(args)}, timeout=timeout
+        )
 
     # ---------- 内部 ----------
     def _wait(self, event, stage):
@@ -158,6 +171,21 @@ class PluginProcess:
                 try:
                     msg = rpc.decode(line)
                 except Exception:
+                    continue
+                if self._stopping and msg.get("method") == "api.call":
+                    # 修复（审计 4-3）：停止过程中不再把新的宿主调用派发出去，
+                    # 否则旧插件会在 UI 已开始销毁后继续回调；给插件回一个
+                    # 明确错误，避免它无限等待。
+                    try:
+                        self._send(
+                            rpc.error(
+                                msg.get("id"),
+                                rpc.ERROR_PERMISSION_DENIED,
+                                "host stopping",
+                            )
+                        )
+                    except Exception:
+                        pass
                     continue
                 self._dispatch(msg)
         except Exception as e:

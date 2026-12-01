@@ -94,7 +94,12 @@ class WindowThemeMixin:
         # 发出，在回调里直接弹模态对话框会重入事件循环，并在窗口销毁阶段
         # 崩溃（实测段错误 0xC0000005）。见 `TabManager._handle_file_change`。
         try:
-            self.tabs.file_changed_externally.connect(self._on_file_changed_externally)
+            # 修复（审计 4-5）：用 QueuedConnection 让处理器离开
+            # QFileSystemWatcher 的 fileChanged 回调栈 —— 处理器要弹模态框，
+            # 嵌在 watcher 回调里会形成嵌套事件循环。
+            self.tabs.file_changed_externally.connect(
+                self._on_file_changed_externally, Qt.QueuedConnection
+            )
         except Exception:
             pass
 

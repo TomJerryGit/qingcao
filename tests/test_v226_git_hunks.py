@@ -69,3 +69,22 @@ def test_plugin_has_status_and_hunk_ui():
     src = open("plugins/git_deep/__init__.py", encoding="utf-8").read()
     for text in ("暂存选中 Hunk", "切换分支", "查看暂存差异", "_refresh_status"):
         assert text in src
+
+
+def test_switch_branch_passes_allowlist(tmp_path, monkeypatch):
+    """`git switch` 必须在白名单里，否则切换分支恒失败（审计 5-5）"""
+    from core import git_client
+
+    assert "switch" in git_client.ALLOWED_SUBCOMMANDS
+
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, "switched", "")
+
+    monkeypatch.setattr(git_client.subprocess, "run", fake_run)
+
+    ok, _msg = git_client.GitClient(str(tmp_path)).switch_branch("feature/x", create=True)
+    assert ok is True
+    assert seen["cmd"] == ["git", "switch", "-c", "feature/x"]

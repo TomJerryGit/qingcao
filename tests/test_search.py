@@ -51,5 +51,30 @@ class TestQuickSearch(unittest.TestCase):
         self.assertGreaterEqual(result.count, 1)
 
 
+def test_cancel_resets_searching_state(qapp):
+    """取消后必须复位 _searching，否则立刻再搜会报“搜索进行中”（审计 4-6）"""
+    import threading
+    import time
+
+    from core.search_engine import FileSearcher
+
+    searcher = FileSearcher()
+    searcher._searching = True
+    started = threading.Event()
+
+    def _worker():
+        started.set()
+        searcher._cancel_event.wait(5)
+
+    searcher._worker = threading.Thread(target=_worker, daemon=True)
+    searcher._worker.start()
+    assert started.wait(1.0)
+
+    t0 = time.time()
+    searcher.cancel()
+    assert time.time() - t0 < 1.5, "cancel() 应等待 worker 退出"
+    assert searcher._searching is False
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

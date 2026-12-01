@@ -99,3 +99,15 @@ def test_conflict_wired_static():
     src = read_main_ui_source()
     assert "_last_remote_conflict" in src
     assert "保存冲突" in src
+
+
+def test_ipc_and_watcher_handlers_are_queued():
+    """处理器会弹模态框，必须离开 socket / watcher 回调栈（审计 4-5）"""
+    remote = open(
+        os.path.join(ROOT, "ui", "mixins", "window_remote_mixin.py"), encoding="utf-8"
+    ).read()
+    theme = open(
+        os.path.join(ROOT, "ui", "mixins", "window_theme_mixin.py"), encoding="utf-8"
+    ).read()
+    assert "Qt.QueuedConnection" in remote, "IPC 处理器应使用 QueuedConnection"
+    assert "Qt.QueuedConnection" in theme, "外部变更处理器应使用 QueuedConnection"

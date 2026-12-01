@@ -23,15 +23,8 @@ class SessionSaveMixin:
             main_window = self._main_window
 
         try:
-            data = self._collect_session_data(tab_widget, main_window)
-            data['version'] = SESSION_VERSION
-            data['saved_at'] = datetime.datetime.now().isoformat()
-
-            # 原子写入
-            if self._write_atomic(self.filepath, data):
-                self._session_data = data
-                self._last_save_time = time.time()
-                self.session_saved.emit(self.filepath)
+            data = self._collect_for_save(tab_widget, main_window)
+            if self._commit(data):
                 return True
             return False
 
@@ -39,6 +32,29 @@ class SessionSaveMixin:
             self.session_error.emit(str(e))
             print(f"[Session] 保存失败: {e}")
             return False
+
+    def _collect_for_save(self, tab_widget,
+                          main_window: Optional[QMainWindow] = None) -> Dict[str, Any]:
+        """收集一份待写盘的会话数据（**必须在 GUI 线程调用**）
+
+        拆分出来是为了让 `SessionAutosaveWorker` 能只把"磁盘写入"放到
+        工作线程 —— 收集过程要读 QWidget 状态，不能跨线程（审计 4-8）。
+        """
+        if main_window is None:
+            main_window = self._main_window
+        data = self._collect_session_data(tab_widget, main_window)
+        data['version'] = SESSION_VERSION
+        data['saved_at'] = datetime.datetime.now().isoformat()
+        return data
+
+    def _commit(self, data: Dict[str, Any]) -> bool:
+        """原子写入并更新状态（可在工作线程调用：不触碰 QWidget）"""
+        if self._write_atomic(self.filepath, data):
+            self._session_data = data
+            self._last_save_time = time.time()
+            self.session_saved.emit(self.filepath)
+            return True
+        return False
 
     def _collect_session_data(self, tab_widget, main_window) -> Dict[str, Any]:
         """收集会话数据"""

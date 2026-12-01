@@ -1,15 +1,22 @@
 # -*- coding: utf-8 -*-
 # ruff: noqa: F401, F403, F405
 """会话自动保存 worker（v2.24 从 session.py 拆出）。"""
+import threading
+
 from app.session_common import *  # noqa: F401,F403,F405
 
 
 class SessionAutosaveWorker(QObject):
     """
-    后台会话自动保存工作器（实验性）。
+    会话自动保存工作器。
 
-    将保存操作移至独立线程，避免阻塞主界面。
-    仅用于大型会话（打开文件多、内容大）的场景。
+    修复（审计 4-8）：原来 `save_async()` 只是 `QTimer.singleShot(0, ...)`，
+    **仍在 GUI 线程**执行，和它"独立线程"的文档说明不符 —— 大会话
+    自动保存照样卡界面，依赖其异步性的调用方也会误判。
+
+    现在拆成两半：
+      * GUI 线程：只收集会话数据（要读 QWidget 状态，不能跨线程）；
+      * 工作线程：原子写盘 + 更新状态，然后把结果通过信号发回来。
     """
 
     saved = pyqtSignal(bool)
@@ -18,17 +25,35 @@ class SessionAutosaveWorker(QObject):
     def __init__(self, session_manager: "SessionManager", parent=None):
         super().__init__(parent)
         self.session_manager = session_manager
+        self._thread = None
+
+    def is_running(self) -> bool:
+        """上一次异步保存是否仍在进行"""
+        return self._thread is not None and self._thread.is_alive()
 
     def save_async(self, tab_widget, main_window):
-        """异步触发保存（需在主线程调用）"""
-        QTimer.singleShot(0, lambda: self._do_save(tab_widget, main_window))
-
-    def _do_save(self, tab_widget, main_window):
+        """异步保存（需在 GUI 线程调用）"""
+        if self.is_running():
+            # 上一轮还没写完：跳过本轮，避免多线程同时写同一个会话文件
+            return
         try:
-            ok = self.session_manager.save(tab_widget, main_window)
-            self.saved.emit(ok)
+            data = self.session_manager._collect_for_save(tab_widget, main_window)
         except Exception as e:
             self.error.emit(str(e))
+            return
+
+        self._thread = threading.Thread(
+            target=self._write_in_thread, args=(data,), daemon=True
+        )
+        self._thread.start()
+
+    def _write_in_thread(self, data):
+        try:
+            ok = bool(self.session_manager._commit(data))
+        except Exception as e:
+            self.error.emit(str(e))
+            return
+        self.saved.emit(ok)
 
 
 # ============================================================

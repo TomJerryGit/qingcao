@@ -19,6 +19,8 @@ import sys
 import threading
 import time
 
+from core.subprocess_utils import hidden_kwargs
+
 
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                       "plugin_sandbox_worker.py")
@@ -68,6 +70,8 @@ class SandboxProcess:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, cwd=self.plugin_dir,
             text=True, encoding="utf-8", errors="replace", bufsize=1,
+            # 审计 2-8：按需传入，不再全局替换 subprocess.Popen
+            **hidden_kwargs(),
         )
         threading.Thread(target=self._drain_stderr, daemon=True).start()
         # 就绪握手：worker 加载插件成功会先发 {"ready": true}；

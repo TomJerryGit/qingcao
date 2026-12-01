@@ -161,12 +161,44 @@ class TaskPanel(QDockWidget):
     def _on_run_task(self, item, column):
         """双击运行"""
         task = item.data(0, Qt.UserRole)
-        if task:
-            self.output_view.clear()
-            self.output_view.appendPlainText(
-                "> 运行: " + task.label + "\n"
+        if not task:
+            return
+
+        # 工作区信任（审计 2-6）：tasks.json 属于工作区文件，可以定义任意
+        # 命令；首次运行前让用户看清完整命令行并确认。
+        root = self.task_manager.project_root
+        try:
+            from core.project_tasks import (
+                describe_task,
+                is_workspace_trusted,
+                mark_workspace_trusted,
             )
-            self.runner.run(task, self.task_manager.project_root)
+
+            if not is_workspace_trusted(root):
+                detail = "\n".join(
+                    "  · %s：%s" % (t.label, describe_task(t))
+                    for t in self.task_manager.tasks[:8]
+                )
+                ret = QMessageBox.question(
+                    self,
+                    "信任此工作区的任务？",
+                    "工作区的 tasks.json 可以定义任意命令，运行前请确认来源可信。\n\n"
+                    "工作区：%s\n\n%s\n\n是否信任该工作区并运行任务？"
+                    % (root or "（未指定，使用当前目录）", detail or "(无任务)"),
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                if ret != QMessageBox.Yes:
+                    return
+                mark_workspace_trusted(root)
+        except Exception as e:
+            print("[TaskPanel] 工作区信任检查失败: %s" % e)
+
+        self.output_view.clear()
+        self.output_view.appendPlainText(
+            "> 运行: " + task.label + "\n"
+        )
+        self.runner.run(task, self.task_manager.project_root)
 
     def _on_output(self, text):
         """任务输出"""

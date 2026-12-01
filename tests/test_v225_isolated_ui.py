@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """v2.25 沙箱 B1.5：隔离插件接到窗口菜单/状态栏"""
 
+import threading
 import time
 
-from PyQt5.QtWidgets import QMainWindow, QMessageBox
+from PyQt5.QtCore import QObject, QThread, pyqtSignal
+from PyQt5.QtWidgets import QApplication, QMainWindow, QMessageBox
 
 
 def _pump(qapp, cond, timeout=20):
@@ -143,3 +145,66 @@ def test_todo_markdown_remote_panels(qapp, monkeypatch):
         finally:
             host.stop_all()
             win.close()
+
+
+# ---------------------------------------------------------------------------
+# 并发回归（4-1 不阻塞 GUI / 4-2 reader 线程不碰 QWidget）
+# ---------------------------------------------------------------------------
+class _FakeTabs(QObject):
+    currentChanged = pyqtSignal()
+
+    def __init__(self):
+        super().__init__()
+        self.offthread_access = False
+
+    def currentWidget(self):
+        app = QApplication.instance()
+        if app is not None and QThread.currentThread() is not app.thread():
+            self.offthread_access = True
+        return None
+
+
+class _FakeWindow(QObject):
+    def __init__(self):
+        super().__init__()
+        self.tabs = _FakeTabs()
+
+
+def test_get_current_filepath_does_not_touch_widgets_from_worker(qapp):
+    """子进程 reader 线程调用时不得访问 QTabWidget（4-2 回归）"""
+    from ui.isolated_plugins import WindowHostAPI
+
+    win = _FakeWindow()
+    api = WindowHostAPI(win)
+
+    done = threading.Event()
+
+    def _worker():
+        api.get_current_filepath()
+        done.set()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    assert done.wait(2.0), "worker 线程未返回"
+    assert win.tabs.offthread_access is False, "worker 线程访问了 QWidget"
+
+
+def test_menu_invoke_does_not_block_gui_thread(qapp):
+    """菜单回调等待子进程时不得冻结 GUI 线程（4-1 回归）"""
+    from ui.isolated_plugins import WindowHostAPI
+
+    class _SlowHost:
+        def __init__(self):
+            self.called = threading.Event()
+
+        def invoke_callback(self, callback_id, *args):
+            time.sleep(0.3)
+            self.called.set()
+            return "ok"
+
+    api = WindowHostAPI(_FakeWindow(), host=_SlowHost())
+    started = time.time()
+    api.invoke(1)
+    elapsed = time.time() - started
+
+    assert elapsed < 0.1, "GUI 线程被阻塞了 %.2fs" % elapsed
+    assert api.host.called.wait(3.0), "回调没有被执行"

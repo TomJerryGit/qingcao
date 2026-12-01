@@ -583,3 +583,17 @@ class TestMainWindowLspSwitch:
         assert resolve_datetime_format("%Y-%m-%d", "%H:%M:%S") == "%Y-%m-%d %H:%M:%S"
         # 兜底
         assert resolve_datetime_format(None, None) == "%Y-%m-%d %H:%M:%S"
+
+
+def test_restart_count_resets_when_running(qapp):
+    """进入 RUNNING 即清零重启计数（审计 4-4）
+
+    修复前 `_restart_count` 只在 restart() 自增、从不复位：一次偶发
+    崩溃用掉 3 次额度后，本会话后续 LSP 全部永久失效。
+    """
+    from core.lsp_client import LspClient, LspState
+
+    client = LspClient()
+    client._restart_count = 3
+    client._set_state(LspState.RUNNING)
+    assert client._restart_count == 0

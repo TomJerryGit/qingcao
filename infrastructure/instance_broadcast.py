@@ -32,6 +32,58 @@ def notify_file_saved(path: str) -> None:
 
 PROTOCOL_VERSION = 1
 
+# 单条消息上限：正常消息只有几百字节，64 KiB 已足够宽松。
+MAX_MESSAGE_BYTES = 64 * 1024
+MAX_PATH_CHARS = 4096
+KNOWN_TYPES = frozenset(
+    {
+        "hello",
+        "hello_ack",
+        "ack",
+        "focus_request",
+        "config_changed",
+        "file_opened",
+        "file_closed",
+        "file_saved",
+    }
+)
+
+
+def validate_message(obj) -> bool:
+    """校验 IPC 消息结构（审计 2-4）
+
+    单实例广播走本机命名管道，**同用户的任意进程都能连上来**。这里不做
+    "身份认证"（同用户进程本来就能读你的文件，做了也是自欺欺人），但必须
+    把畸形/超长消息挡在分发之前 —— 否则别的程序可以塞入意外的结构，
+    让宿主的信号处理器拿到非法类型或超长路径。
+
+    真正的隔离边界是"管道只按用户名命名 + 操作系统 ACL"；同用户进程
+    之间的互信限制可参见审计报告 §5.1。
+    """
+    if not isinstance(obj, dict):
+        return False
+    if obj.get("type") not in KNOWN_TYPES:
+        return False
+
+    path = obj.get("path")
+    if path is not None and (not isinstance(path, str) or len(path) > MAX_PATH_CHARS):
+        return False
+
+    name = obj.get("name")
+    if name is not None and not isinstance(name, str):
+        return False
+
+    if "mtime" in obj:
+        try:
+            float(obj["mtime"])
+        except (TypeError, ValueError):
+            return False
+
+    if "pid" in obj and not isinstance(obj["pid"], int):
+        return False
+
+    return True
+
 
 def make_payload(kind: str, path: str, mtime: float, pid: int) -> dict:
     """构造广播消息（带协议版本号，便于以后兼容旧实例）"""
@@ -264,9 +316,14 @@ class InstanceBroadcaster(QObject):
             pass
 
     def _dispatch(self, line: str, origin=None):
+        # 长度上限：防止对端塞一条超长消息（审计 2-4）
+        if not line or len(line) > MAX_MESSAGE_BYTES:
+            return
         try:
             obj = json.loads(line)
         except Exception:
+            return
+        if not validate_message(obj):
             return
         kind = obj.get("type")
         if kind == "hello":

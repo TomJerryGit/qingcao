@@ -4,6 +4,8 @@
 import os
 import subprocess
 
+from core.subprocess_utils import hidden_kwargs
+
 
 ALLOWED_SUBCOMMANDS = frozenset(
     {
@@ -19,6 +21,9 @@ ALLOWED_SUBCOMMANDS = frozenset(
         "show",
         "branch",
         "stash",
+        # `switch_branch()` 用的是 `git switch`；原先不在白名单里，
+        # 导致切换/新建分支**恒失败**（审计 5-5）。
+        "switch",
     }
 )
 MAX_OUTPUT_CHARS = 1024 * 1024
@@ -53,6 +58,9 @@ class GitClient:
                 errors="replace",
                 shell=False,
                 env=env,
+                # 审计 2-8：不再全局替换 subprocess.Popen，改为在调用点
+                # 显式要求"不弹控制台窗口"
+                **hidden_kwargs(),
             )
             return (
                 result.returncode,
@@ -81,6 +89,7 @@ class GitClient:
                 timeout=15,
                 shell=False,
                 env=env,
+                **hidden_kwargs(),
             )
             return (
                 result.returncode,
@@ -276,22 +285,23 @@ class GitClient:
 
     def diff(self, filepath) -> str:
         """获取文件差异"""
-        code, out, _ = self._run(["diff", filepath])
+        # `--` 分隔符：文件名以 `-` 开头时（如 `--output=x`）不会被当成选项
+        code, out, _ = self._run(["diff", "--", filepath])
         return out if code == 0 else ""
 
     def diff_staged(self, filepath) -> str:
         """暂存区差异"""
-        code, out, _ = self._run(["diff", "--cached", filepath])
+        code, out, _ = self._run(["diff", "--cached", "--", filepath])
         return out if code == 0 else ""
 
     def add(self, filepath) -> bool:
         """暂存文件"""
-        code, _, _ = self._run(["add", filepath])
+        code, _, _ = self._run(["add", "--", filepath])
         return code == 0
 
     def reset(self, filepath) -> bool:
         """取消暂存"""
-        code, _, _ = self._run(["reset", "HEAD", filepath])
+        code, _, _ = self._run(["reset", "HEAD", "--", filepath])
         return code == 0
 
     def commit(self, message) -> Tuple[bool, str]:

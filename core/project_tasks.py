@@ -1,11 +1,65 @@
 # -*- coding: utf-8 -*-
 """项目任务系统"""
+import hashlib
 import json
 import os
 import subprocess
 from typing import Any, Dict, List, Optional
 
-from PyQt5.QtCore import QObject, pyqtSignal
+from PyQt5.QtCore import QObject, QSettings, pyqtSignal
+
+from core.subprocess_utils import hidden_kwargs
+
+
+# ============================================================
+# 工作区信任（审计 2-6）
+# ============================================================
+# `.qingcao/tasks.json` 属于**工作区文件**，可以定义任意命令。打开一个
+# 下载来的项目就双击运行 = 直接执行别人的命令，因此首次运行前必须让
+# 用户确认"信任此工作区"，并把决定按工作区记住。
+TRUST_KEY_PREFIX = "workspace_trusted/"
+
+
+def workspace_key(project_root: str) -> str:
+    """工作区标识：规范化绝对路径的哈希（不把路径本身写进配置）"""
+    try:
+        norm = os.path.normcase(os.path.abspath(project_root or ""))
+    except Exception:
+        norm = str(project_root or "")
+    return hashlib.sha1(norm.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def is_workspace_trusted(project_root: str) -> bool:
+    """该工作区是否已被用户信任"""
+    try:
+        settings = QSettings("QingCao", "Editor")
+        return bool(
+            settings.value(TRUST_KEY_PREFIX + workspace_key(project_root), False, type=bool)
+        )
+    except Exception:
+        return False
+
+
+def mark_workspace_trusted(project_root: str, trusted: bool = True) -> None:
+    """记住或撤销「信任此工作区」。"""
+    try:
+        settings = QSettings("QingCao", "Editor")
+        settings.setValue(TRUST_KEY_PREFIX + workspace_key(project_root), bool(trusted))
+        settings.sync()
+    except Exception:
+        pass
+
+
+def describe_task(task) -> str:
+    """给用户看的完整命令行（信任确认时逐条展示）"""
+    parts = [str(getattr(task, "command", ""))] + [
+        str(a) for a in (getattr(task, "args", None) or [])
+    ]
+    line = " ".join(parts).strip()
+    cwd = getattr(task, "cwd", "") or ""
+    if cwd:
+        line += "    (cwd: %s)" % cwd
+    return line
 
 
 class ProjectTask:
@@ -64,6 +118,8 @@ class TaskRunner(QObject):
                 encoding='utf-8',
                 errors='replace',
                 bufsize=1,
+                # 审计 2-8：按需传入，不再全局替换 subprocess.Popen
+                **hidden_kwargs(),
             )
 
             # 读取输出

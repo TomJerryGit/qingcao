@@ -845,8 +845,18 @@ class FileSearcher(QObject):
         return result
 
     def cancel(self):
-        """取消搜索"""
+        """取消搜索
+
+        修复（审计 4-6）：置位后等待 worker 退出并复位 `_searching`。
+        原先只置位就返回 —— 用户取消后立刻再搜，会命中 `_searching`
+        直接得到"搜索正在进行中"，必须再等一轮大目录扫描才能真正再搜。
+        """
         self._cancel_event.set()
+        worker = self._worker
+        if worker is not None and worker.is_alive():
+            worker.join(timeout=2.0)
+        if worker is None or not worker.is_alive():
+            self._searching = False
 
     def _do_search(self, files: List[str], options: SearchOptions):
         """后台搜索线程"""

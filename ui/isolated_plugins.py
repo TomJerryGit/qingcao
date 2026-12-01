@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """B1.5：把隔离插件（PluginProcess）接到主窗口菜单/状态栏。"""
 
+import functools
 import logging
 import os
 
@@ -26,6 +27,23 @@ from ui.plugin_settings_dialog import SchemaSettingsDialog
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 logger = logging.getLogger("QingCao.IsolatedPlugins")
+
+# 子进程回调（菜单点击 / 面板刷新）在后台线程等待，避免阻塞 GUI 线程。
+# 等待方只是 `Event.wait`，不执行插件代码、不碰 QWidget；插件回调本身在
+# 子进程里跑，宿主 API 调用仍由 reader 线程经 `_UIBridge` 排回 GUI 线程。
+_CALLBACK_POOL = None
+
+
+def _run_in_callback_pool(fn):
+    """把"等待子进程回调"这类阻塞动作挪出 GUI 线程。"""
+    global _CALLBACK_POOL
+    if _CALLBACK_POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        _CALLBACK_POOL = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="qc-plugin-cb"
+        )
+    _CALLBACK_POOL.submit(fn)
 
 
 class _UIBridge(QObject):
@@ -59,11 +77,13 @@ class WindowHostAPI:
         self.host = host
         self._bridge = _UIBridge(window if isinstance(window, QObject) else None)
         self._cached_text = ""
+        self._cached_filepath = ""
         try:
             window.tabs.currentChanged.connect(lambda *_: self._cache_text())
         except Exception:
             pass
         self._cached_text = ""
+        self._cached_filepath = ""
         self._cache_text()
         self.menus = {}
         self.status_items = {}
@@ -86,27 +106,45 @@ class WindowHostAPI:
             return None
 
     def _cache_text(self):
-        proxy = self._current_proxy()
-        if proxy is not None:
-            try:
-                self._cached_text = proxy.text()
-            except Exception:
-                pass
+        """在 GUI 线程刷新缓存（文本 + 当前文件路径）。
 
-    def get_current_filepath(self):
+        `get_current_text()` / `get_current_filepath()` 会在**子进程 reader
+        线程**里被调用；Qt 控件不是线程安全的，因此这里预先缓存，读侧只用
+        缓存值，不再调用 `tabs.currentWidget()` 之类的 QWidget API。
+        """
         proxy = self._current_proxy()
         if proxy is None:
-            return ""
+            self._cached_filepath = ""
+            return
+        try:
+            self._cached_text = proxy.text()
+        except Exception:
+            pass
+        self._refresh_filepath(proxy)
+
+    def _refresh_filepath(self, proxy=None):
+        proxy = proxy if proxy is not None else self._current_proxy()
+        if proxy is None:
+            self._cached_filepath = ""
+            return
         for attr in ("get_filepath", "filepath"):
             try:
                 value = getattr(proxy, attr)
-                return str(value() if callable(value) else value) or ""
+                self._cached_filepath = str(value() if callable(value) else value) or ""
+                return
             except Exception:
                 continue
         try:
-            return str(getattr(proxy.document, "filepath", "") or "")
+            self._cached_filepath = str(getattr(proxy.document, "filepath", "") or "")
         except Exception:
-            return ""
+            pass
+
+    def get_current_filepath(self):
+        app = QApplication.instance()
+        if app is not None and QThread.currentThread() is app.thread():
+            # GUI 线程：刷新缓存后再返回（路径获取很便宜）
+            self._refresh_filepath()
+        return self._cached_filepath
 
     def show_text_dialog(self, title, text, width=600, height=400):
         self._bridge.submit(lambda: QMessageBox.information(self.window, str(title), str(text)))
@@ -187,9 +225,25 @@ class WindowHostAPI:
     def invoke(self, callback_id, *args):
         if self.host is None:
             return None
+        # 菜单回调由 GUI 线程触发。同步等待子进程最坏会冻结界面 timeout 秒
+        # （默认 15s），而菜单回调的返回值无人使用 → 放到后台线程执行。
+        try:
+            app = QApplication.instance()
+            if app is not None and QThread.currentThread() is app.thread():
+                _run_in_callback_pool(lambda: self._invoke_sync(callback_id, args))
+                return None
+        except Exception:
+            pass
+        return self._invoke_sync(callback_id, args)
+
+    def _invoke_sync(self, callback_id, args, timeout=None):
         try:
             if hasattr(self.host, "invoke_callback"):
-                return self.host.invoke_callback(callback_id, *args)
+                try:
+                    return self.host.invoke_callback(callback_id, *args, timeout=timeout)
+                except TypeError:
+                    # 宿主实现不接受 timeout（兼容旧签名）
+                    return self.host.invoke_callback(callback_id, *args)
             return self.host.invoke(callback_id)
         except Exception as e:
             logger.warning("isolated menu callback failed: %s", e)
@@ -814,7 +868,9 @@ class IsolatedPluginHost(QObject):
         self.window = window
         self.api = WindowHostAPI(window)
         self.runtimes = {}
-        self.api.invoke_callback = self.invoke
+        # 面板刷新每秒在 GUI 线程调用一次：给短超时，避免子进程卡死时
+        # 界面被同步等待拖住（4-1）。
+        self.api.invoke_callback = functools.partial(self.invoke, timeout=2)
 
     def start(self, names, plugins_dir=None):
         root = plugins_dir or os.path.join(ROOT, "plugins")
@@ -877,10 +933,10 @@ class IsolatedPluginHost(QObject):
             app.aboutToQuit.connect(self.stop_all)
         return self
 
-    def invoke(self, callback_id, *args):
+    def invoke(self, callback_id, *args, timeout=None):
         for proc in self.runtimes.values():
             try:
-                return proc.invoke_callback(callback_id, *args)
+                return proc.invoke_callback(callback_id, *args, timeout=timeout)
             except Exception:
                 continue
         return None

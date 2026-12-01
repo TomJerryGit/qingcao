@@ -132,6 +132,11 @@ class LspClient(LspUtilsMixin, QObject):
         """设置状态并发射信号"""
         if self._state != state:
             self._state = state
+            if state == LspState.RUNNING:
+                # 修复（审计 4-4）：成功进入 RUNNING 即清零重启计数。
+                # 原先只在 `restart()` 里自增、从不复位，一次偶发崩溃
+                # 用掉 3 次额度后，本会话后续的 LSP 全部永久失效。
+                self._restart_count = 0
             try:
                 self.state_changed.emit(state.name)
             except Exception:

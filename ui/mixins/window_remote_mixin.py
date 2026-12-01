@@ -294,15 +294,32 @@ class WindowRemoteMixin:
             from infrastructure.instance_broadcast import start_broadcast
 
             self._broadcast = start_broadcast()
-            self._broadcast.file_saved.connect(self._on_remote_file_saved)
-            self._broadcast.file_opened.connect(self._on_remote_file_opened)
-            self._broadcast.file_closed.connect(self._on_remote_file_closed)
-            self._broadcast.focus_requested.connect(self._on_focus_requested)
-            self._broadcast.config_changed.connect(self._on_remote_config_changed)
+
+            # 修复（审计 4-5）：IPC 信号一律用 QueuedConnection。
+            # 处理器会弹模态框（保存冲突询问），若在 socket 的 readyRead
+            # 回调栈里直接执行，就会形成嵌套事件循环：模态期间同一个
+            # socket 可能再次派发，处理器拿到的 editor 也可能已被销毁。
+            self._broadcast.file_saved.connect(
+                self._on_remote_file_saved, Qt.QueuedConnection
+            )
+            self._broadcast.file_opened.connect(
+                self._on_remote_file_opened, Qt.QueuedConnection
+            )
+            self._broadcast.file_closed.connect(
+                self._on_remote_file_closed, Qt.QueuedConnection
+            )
+            self._broadcast.focus_requested.connect(
+                self._on_focus_requested, Qt.QueuedConnection
+            )
+            self._broadcast.config_changed.connect(
+                self._on_remote_config_changed, Qt.QueuedConnection
+            )
             try:
                 from PyQt5.QtCore import QTimer as _QTimer
 
-                self._broadcast.peer_versions_changed.connect(self._on_peer_versions_changed)
+                self._broadcast.peer_versions_changed.connect(
+                    self._on_peer_versions_changed, Qt.QueuedConnection
+                )
                 _QTimer.singleShot(1500, self._broadcast.announce_hello)
             except Exception:
                 pass
