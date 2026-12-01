@@ -76,3 +76,45 @@ def test_require_hashes_accepts_present():
     mod = _load_tool()
     lock = "requests==2.34.2 \\\n    --hash=sha256:abc\n"
     assert mod.check_lock("requests>=2.0\n", lock, require_hashes=True) == []
+
+
+def _load_gen():
+    path = os.path.join(ROOT, "tools", "gen_lock_hashes.py")
+    spec = importlib.util.spec_from_file_location("qc_gen_lock", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_gen_hash_parse_and_render_roundtrip():
+    """补 hash 工具：解析 → 注入 → 渲染 → 再解析 应保持一致"""
+    mod = _load_gen()
+    text = (
+        "# -*- coding: utf-8 -*-\n"
+        "# 注释行原样保留\n"
+        "requests==2.34.2\n"
+        'pywinpty==3.1.2 ; sys_platform == "win32"\n'
+    )
+    entries = mod.parse_entries(text)
+    assert mod.missing_hashes(entries) == ["requests==2.34.2", "pywinpty==3.1.2"]
+
+    filled = mod.fill_hashes(entries, fetcher=lambda n, v, i: ["aa", "bb"])
+    assert filled == 2
+
+    out = mod.render_entries(entries)
+    assert "# 注释行原样保留" in out
+    assert "requests==2.34.2 \\" in out
+    assert "    --hash=sha256:aa" in out
+    assert 'pywinpty==3.1.2 ; sys_platform == "win32" \\' in out
+
+    again = mod.parse_entries(out)
+    assert mod.missing_hashes(again) == []
+    assert again[2]["hashes"] == ["aa", "bb"]
+
+
+def test_gen_hash_skips_failed_fetch():
+    """取不到 hash 时保持原样，不写入空哈希"""
+    mod = _load_gen()
+    entries = mod.parse_entries("requests==2.34.2\n")
+    assert mod.fill_hashes(entries, fetcher=lambda n, v, i: []) == 0
+    assert "requests==2.34.2\n" == mod.render_entries(entries)

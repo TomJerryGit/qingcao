@@ -883,5 +883,28 @@ UnicodeDecodeError: 'gbk' codec can't decode byte 0xaf in position 54
 `tools/check_lock.py` 不受影响（cookie 是注释行）。这个坑对**任何**在中文
 Windows 上用 pip 读这两份文件的场景都成立（发布构建、`pip install -r`）。
 
+### P.4 hash 改从 PyPI 元数据生成（不下载）
+
+编码问题解决后，`pip-compile --generate-hashes` 又卡在另一处：
+
+```
+pip._vendor.urllib3.exceptions.ReadTimeoutError:
+HTTPSConnectionPool(host='files.pythonhosted.org', port=443): Read timed out.
+```
+
+原因：pip-tools 为了算 hash 会**把每个候选 wheel/sdist 完整下载**并流式计算
+SHA256；PyQt5 单个版本就有多个几十 MB 的跨平台产物，国内网络必然超时。
+
+改为新增 `tools/gen_lock_hashes.py`：直接读取 PyPI JSON API 里的
+`digests.sha256`，**不下载任何产物**，且支持 `--index` 指定镜像：
+
+```powershell
+python tools/gen_lock_hashes.py --check    # 报告缺哪些 hash
+python tools/gen_lock_hashes.py --write    # 补齐并写回锁文件
+python tools/check_lock.py --require-hashes
+```
+
+工具含离线单测（注入 fetcher 校验渲染/解析往返），不依赖网络。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
