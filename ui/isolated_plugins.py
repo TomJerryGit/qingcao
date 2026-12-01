@@ -577,8 +577,13 @@ class WindowHostAPI:
             timer.start(1000)
             self.remote_panels[pid]["timer"] = timer
             try:
-                dock.destroyed.connect(
-                    lambda *_: self.remote_panels.pop(pid, None))
+                def _drop_panel(*_args):
+                    try:
+                        self.remote_panels.pop(pid, None)
+                    except Exception:
+                        pass
+
+                dock.destroyed.connect(_drop_panel)
             except Exception:
                 pass
             refresh()
