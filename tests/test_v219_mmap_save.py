@@ -101,6 +101,47 @@ def test_recover_pending_journal(tmp_path, monkeypatch):
     assert not os.path.exists(jpath)
 
 
+def test_recover_journal_uses_recorded_path_not_root(tmp_path, monkeypatch):
+    """恢复必须写回原路径，不能在仓库根目录造同名文件（审计 2-5）"""
+    m = _mod()
+    jdir = tmp_path / "journal"
+    jdir.mkdir()
+    monkeypatch.setenv("QINGCAO_EDIT_JOURNAL_DIR", str(jdir))
+
+    target = tmp_path / "sub" / "journal_target_unique.py"
+    target.parent.mkdir()
+    target.write_bytes(b"half written")
+
+    original = b"good content"
+    jpath = m._write_journal(str(target), original, [(0, len(original))])
+    assert m.recover_journal(jpath) is True
+
+    assert target.read_bytes() == original
+    assert not os.path.exists(os.path.join(m.ROOT, target.name)), (
+        "旧实现会把内容写回仓库根目录，甚至覆盖同名文件"
+    )
+    assert not os.path.exists(jpath)
+
+
+def test_legacy_journal_without_path_is_skipped(tmp_path, monkeypatch):
+    """旧格式 journal 没有原路径：应跳过并保留，不做猜测性覆盖"""
+    import struct
+
+    m = _mod()
+    jdir = tmp_path / "journal"
+    jdir.mkdir()
+    monkeypatch.setenv("QINGCAO_EDIT_JOURNAL_DIR", str(jdir))
+
+    buf = bytearray()
+    buf += m.MAGIC
+    buf += struct.pack("<I", 0)
+    p = jdir / "legacy.py.123.journal"
+    p.write_bytes(buf)
+
+    assert m.recover_journal(str(p)) is False
+    assert p.exists(), "无法确定目标的 journal 不应被删除"
+
+
 def test_document_and_main_wiring_static():
     doc = io.open(os.path.join(ROOT, "core", "document_core.py"), encoding="utf-8").read()
     assert "maybe_incremental_save" in doc

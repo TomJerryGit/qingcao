@@ -941,3 +941,108 @@ class TestEdgeCases:
         doc.close()
         doc.close()  # 第二次关闭
         # 不崩溃即可
+
+
+class TestDraftSafety:
+    """草稿安全（审计 3-3 / 3-4）"""
+
+    @staticmethod
+    def _isolate_drafts(monkeypatch, tmp_path):
+        from core.document import Document
+
+        monkeypatch.setattr(Document, "_draft_dir", staticmethod(lambda: str(tmp_path)))
+        return Document
+
+    def test_untitled_documents_get_distinct_draft_paths(self, qapp, tmp_path, monkeypatch):
+        import os
+
+        Document = self._isolate_drafts(monkeypatch, tmp_path)
+        d1, d2 = Document(), Document()
+        assert d1.draft_path() != d2.draft_path(), "多个未命名标签写同一个草稿会互相覆盖"
+        assert os.path.basename(d1.draft_path()).startswith("untitled_")
+
+    def test_save_and_delete_untitled_draft(self, qapp, tmp_path, monkeypatch):
+        import os
+
+        from core.content_provider import MemoryProvider
+
+        Document = self._isolate_drafts(monkeypatch, tmp_path)
+        doc = Document()
+        prov = MemoryProvider()
+        prov.open(initial_text="hello")
+        doc.provider = prov
+        doc.meta.modified = True
+
+        doc._save_draft()
+        path = doc.draft_path()
+        assert os.path.exists(path), "未命名文档也应写出草稿"
+        _orig, text = Document.read_draft(path)
+        assert text == "hello"
+
+        doc.delete_draft()
+        assert not os.path.exists(path), "保存成功后应清理未命名草稿"
+
+    def test_draft_prefers_injected_screen_text(self, qapp, tmp_path, monkeypatch):
+        from core.content_provider import MemoryProvider
+
+        Document = self._isolate_drafts(monkeypatch, tmp_path)
+        prov = MemoryProvider()
+        prov.open(initial_text="provider-old")
+        doc = Document(provider=prov)
+        doc.meta.modified = True
+        doc.set_draft_text_getter(lambda: "screen-new")
+
+        doc._save_draft()
+        _orig, text = Document.read_draft(doc.draft_path())
+        assert text == "screen-new", "草稿应写屏幕文本，而不是 provider 的旧快照"
+
+    def test_restored_draft_origin_removed_after_new_draft(self, qapp, tmp_path, monkeypatch):
+        from core.content_provider import MemoryProvider
+
+        Document = self._isolate_drafts(monkeypatch, tmp_path)
+        src = tmp_path / "old.draft"
+        src.write_text("# QingCao Draft\n# ---\nold", encoding="utf-8")
+
+        prov = MemoryProvider()
+        prov.open(initial_text="restored")
+        doc = Document(provider=prov)
+        doc.meta.modified = True
+        doc.adopt_draft_origin(str(src))
+        doc._save_draft()
+
+        assert not src.exists(), "新草稿写出后应删除源草稿，避免重复恢复"
+
+
+def test_incremental_decode_across_block_boundary():
+    """按块 decode 会劈开多字节字符；增量解码必须无损（审计 3-7）"""
+    from app.tabs_watch import iter_decoded_chunks
+
+    class _Provider:
+        encoding = "gbk"
+
+        def __init__(self, parts):
+            self.parts = parts
+            self.total_blocks = len(parts)
+
+        def read_block(self, index):
+            return self.parts[index]
+
+    data = "中文测试".encode("gbk")
+    parts = [data[:1], data[1:]]  # 故意把第一个字符劈成两半
+    assert "".join(iter_decoded_chunks(_Provider(parts))) == "中文测试"
+    naive = "".join(p.decode("gbk", errors="replace") for p in parts)
+    assert naive != "中文测试"  # 对照：逐块 decode 会损坏
+
+
+def test_single_line_file_eol_defaults_to_lf(tmp_path):
+    """无任何换行的文件不能被判成 CRLF（否则保存会追加 \\r\\n，审计 3-5）"""
+    from core.content_provider_local import LocalFileProvider
+
+    p = tmp_path / "one.txt"
+    p.write_bytes(b"no newline here")
+    prov = LocalFileProvider()
+    prov.open(str(p), encoding="utf-8", detect_encoding=False)
+    try:
+        assert prov.eol == "\n"
+    finally:
+        prov.close()

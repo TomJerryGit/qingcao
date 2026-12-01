@@ -191,24 +191,88 @@ class FileOpsMixin:
 
             if not filepath:
                 self._save_file_as()
+                return
+
+            force = False
+            allow_lossy = False
+
+            # 外部修改冲突：绝不静默覆盖别人的修改
+            if proxy.has_external_change():
+                choice = self._ask_save_conflict(filepath)
+                if choice == "reload":
+                    try:
+                        proxy.document.reload()
+                        self.status_bar.showMessage("已重新加载磁盘上的内容", 3000)
+                    except Exception as e:
+                        self._show_error("重新加载失败", str(e))
+                    return
+                if choice != "overwrite":
+                    return
+                force = True
+
+            # 编码无法无损表示：显式确认后才允许写出 '?'
+            if proxy.text_not_encodable():
+                if not self._confirm_lossy_encoding(proxy, filepath):
+                    return
+                allow_lossy = True
+
+            # 必须检查返回值（真实缺陷修复）：
+            #   原实现丢弃 `save_file()` 的 bool 返回值，无条件提示
+            #   "已保存"。于是磁盘满、权限不足、只读介质等情况下，
+            #   用户会**以为文件已经存好**，实际修改全部丢失。
+            ok = proxy.save_file(force=force, allow_lossy_encoding=allow_lossy)
+            if ok:
+                self.status_bar.showMessage("已保存", 2000)
             else:
-                # 必须检查返回值（真实缺陷修复）：
-                #   原实现丢弃 `save_file()` 的 bool 返回值，无条件提示
-                #   "已保存"。于是磁盘满、权限不足、只读介质等情况下，
-                #   用户会**以为文件已经存好**，实际修改全部丢失。
-                ok = proxy.save_file()
-                if ok:
-                    self.status_bar.showMessage("已保存", 2000)
-                else:
-                    self._show_error(
-                        "保存失败",
-                        "文件未能写入磁盘：\n%s\n\n"
-                        "请检查磁盘空间、文件权限，或用「另存为」保存到其它位置。"
-                        % filepath
-                    )
+                self._show_error(
+                    "保存失败",
+                    "文件未能写入磁盘：\n%s\n\n"
+                    "请检查磁盘空间、文件权限，或用「另存为」保存到其它位置。"
+                    % filepath
+                )
 
         except Exception as e:
             self._show_error("保存失败", str(e))
+
+    def _ask_save_conflict(self, filepath: str) -> str:
+        """保存冲突：返回 overwrite / reload / 空字符串（取消）"""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("文件已被外部修改")
+        box.setText(
+            "磁盘上的文件已被其它程序修改：\n\n%s\n\n"
+            "继续保存会覆盖对方的修改；重新加载会丢弃你当前未保存的修改。"
+            % filepath
+        )
+        overwrite_btn = box.addButton("覆盖保存", QMessageBox.DestructiveRole)
+        reload_btn = box.addButton("重新加载", QMessageBox.AcceptRole)
+        cancel_btn = box.addButton("取消", QMessageBox.RejectRole)
+        box.setDefaultButton(cancel_btn)
+        box.exec_()
+        clicked = box.clickedButton()
+        if clicked is overwrite_btn:
+            return "overwrite"
+        if clicked is reload_btn:
+            return "reload"
+        return ""
+
+    def _confirm_lossy_encoding(self, proxy, filepath: str) -> bool:
+        """确认是否允许把无法表示的字符写成 '?'"""
+        try:
+            encoding = proxy.document.provider.encoding or "当前编码"
+        except Exception:
+            encoding = "当前编码"
+        reply = QMessageBox.warning(
+            self,
+            "编码无法表示部分字符",
+            "文件编码（%s）无法表示部分字符，保存会把它们写成问号「?」，"
+            "原字符将无法恢复。\n\n"
+            "建议先用「另存为」并选择 UTF-8 保存一份。\n\n"
+            "仍要保存到 %s 吗？" % (encoding, filepath),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        return reply == QMessageBox.Yes
 
 
     def _save_file_as(self):
@@ -286,20 +350,42 @@ class FileOpsMixin:
         try:
             saved = 0
             failed = []
+
+            proxies = []
             for i in range(self.tabs.count()):
                 w = self.tabs.widget(i)
                 if not hasattr(w, 'proxy'):
                     continue
                 proxy = w.proxy
                 if proxy and hasattr(proxy, 'is_modified') and proxy.is_modified:
-                    name = self.tabs.tabText(i)
-                    try:
-                        if proxy.save_file():
-                            saved += 1
-                        else:
-                            failed.append(name)
-                    except Exception as e:
-                        failed.append("%s (%s)" % (name, e))
+                    proxies.append((self.tabs.tabText(i), proxy))
+
+            # 外部修改冲突先统一询问一次，避免逐个弹窗
+            conflict_names = [n for n, p in proxies if p.has_external_change()]
+            force_conflicts = False
+            if conflict_names:
+                ret = QMessageBox.question(
+                    self, "文件已被外部修改",
+                    "以下文件已被其它程序修改：\n\n  · %s\n\n"
+                    "覆盖保存？选择「否」将跳过这些文件。"
+                    % "\n  · ".join(conflict_names),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                force_conflicts = ret == QMessageBox.Yes
+
+            for name, proxy in proxies:
+                try:
+                    if proxy.has_external_change() and not force_conflicts:
+                        failed.append("%s（已被外部修改，已跳过）" % name)
+                        continue
+                    if proxy.text_not_encodable():
+                        failed.append("%s（编码无法表示部分字符，已跳过）" % name)
+                        continue
+                    if proxy.save_file(force=force_conflicts):
+                        saved += 1
+                    else:
+                        failed.append(name)
+                except Exception as e:
+                    failed.append("%s (%s)" % (name, e))
 
             if failed:
                 self._show_error(

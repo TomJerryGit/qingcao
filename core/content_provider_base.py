@@ -439,6 +439,30 @@ class ContentProvider(ABC):
             return data
         return bom + data
 
+    def encode_strict(self, text: str) -> bytes:
+        """严格编码：无法表示的字符直接抛 `UnicodeEncodeError`。
+
+        保存前用它判断"这次保存会不会把无法表示的字符写成 `?`"。
+        BOM 处理与 `encode()` 保持一致。
+        """
+        data = text.encode(self._encoding)
+        if not getattr(self, '_has_bom', False):
+            return data
+
+        encoding = (self._encoding or '').lower()
+        bom = _BARE_ENDIAN_BOM.get(encoding)
+        if not bom or data.startswith(bom):
+            return data
+        return bom + data
+
+    def can_encode(self, text: str) -> bool:
+        """当前编码能否**无损**表示 text（不会产生替换字符）"""
+        try:
+            self.encode_strict(text)
+            return True
+        except (UnicodeEncodeError, LookupError):
+            return False
+
     def get_dirty_blocks(self) -> Dict[int, bytes]:
         """获取所有脏块"""
         return dict(self._dirty_blocks)

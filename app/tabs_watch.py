@@ -1,7 +1,35 @@
 # -*- coding: utf-8 -*-
 # ruff: noqa: F401, F403, F405
 """文件监视/内存回收职责（v2.24 拆出）。"""
+import codecs
+
 from app.tabs_common import *  # noqa: F401,F403,F405
+
+
+def iter_decoded_chunks(provider):
+    """按块增量解码 provider 内容，逐块产出文本
+
+    为什么不能逐块 `decode()`：块边界可能把多字节字符劈成两半，
+    GBK / UTF-16 / Big5 等编码下会产生 U+FFFD，一旦保存就永久损坏
+    （审计 3-7）。增量解码器会跨块保留不完整字节序列。
+    """
+    decoder = codecs.getincrementaldecoder(provider.encoding)(errors="replace")
+    first_chunk = True
+    for i in range(provider.total_blocks):
+        chunk = decoder.decode(provider.read_block(i))
+        if first_chunk and chunk:
+            # 与 provider.decode 一致：剥掉开头的 BOM
+            if chunk.startswith("\ufeff"):
+                chunk = chunk[1:]
+            first_chunk = False
+        if chunk:
+            yield chunk
+
+    tail = decoder.decode(b"", final=True)
+    if tail:
+        if first_chunk and tail.startswith("\ufeff"):
+            tail = tail[1:]
+        yield tail
 
 
 class TabFileWatchMixin:
@@ -172,10 +200,8 @@ class TabFileWatchMixin:
                 proxy._restoring = True
             try:
                 editor.clear()
-                for i in range(provider.total_blocks):
-                    data = provider.read_block(i)
-                    editor.append(data.decode(provider.encoding,
-                                              errors='replace'))
+                for chunk in iter_decoded_chunks(provider):
+                    editor.append(chunk)
 
                 # 恢复位置
                 try:

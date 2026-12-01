@@ -31,6 +31,11 @@ class LocalFileProvider(ContentProvider):
         # 缓存已加载的块
         self._loaded_blocks: set = set()
 
+        # 解码是否无损：若为 True，说明文件在 `self._encoding` 下本来就含
+        # 非法字节（已被替换成 U+FFFD）。此时保存会把 U+FFFD 写回磁盘，
+        # 原字节永久丢失 —— 保存路径据此拦截并要求用户确认。
+        self._lossy_decode = False
+
     # --------------------------------------------------------
     # 打开文件
     # --------------------------------------------------------
@@ -183,6 +188,20 @@ class LocalFileProvider(ContentProvider):
         # 4. 行尾符检测
         self._eol = self._detect_eol(sample)
 
+        # 5. 解码是否无损（保存前用来拦截"把非法字节写成 U+FFFD"）
+        #
+        # 采样可能在多字节字符中间被截断，因此允许丢掉末尾 0~3 字节再试一次，
+        # 避免把正常的 GBK/UTF-16 文件误判为"有非法字节"。
+        self._lossy_decode = True
+        for cut in range(0, 4):
+            piece = sample[: len(sample) - cut] if cut else sample
+            try:
+                piece.decode(self._encoding)
+                self._lossy_decode = False
+                break
+            except Exception:
+                continue
+
     def _detect_encoding(self, sample: bytes) -> str:
         """
         自动检测编码。
@@ -322,6 +341,11 @@ class LocalFileProvider(ContentProvider):
         crlf_count = sample.count(b'\r\n')
         lf_count = sample.count(b'\n') - crlf_count
         cr_count = sample.count(b'\r') - crlf_count
+
+        # 样本里完全没有换行（例如单行文件）：不能默认 CRLF，
+        # 否则"补末尾换行"会给文件追加 \r\n（审计 3-5）。按 LF 处理。
+        if crlf_count == 0 and lf_count == 0 and cr_count == 0:
+            return EOL_LF
 
         if crlf_count >= lf_count and crlf_count >= cr_count:
             return EOL_CRLF

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from core.document_common import *  # noqa: F401,F403,F405
+from core.document_draft import UNTITLED_SEQ
 
 
 class Document(QObject):
@@ -68,6 +69,13 @@ class Document(QObject):
 
         # 文件监听器
         self._file_watcher: Optional[QFileSystemWatcher] = None
+
+        # 草稿状态（审计 3-3 / 3-4）：未命名唯一标识 / 已写出的草稿路径 /
+        # 源草稿（恢复而来）/ 正文来源（EditorProxy 注入的屏幕文本）
+        self._untitled_key = "%d_%d" % (os.getpid(), next(UNTITLED_SEQ))
+        self._draft_path_used: Optional[str] = None
+        self._draft_origin: Optional[str] = None
+        self._draft_text_getter = None
 
         # 草稿自动保存定时器
         self._draft_timer = QTimer(self)
@@ -1047,96 +1055,56 @@ class Document(QObject):
     # ========================================================
     # 草稿自动保存
     # ========================================================
-    # ========================================================
-    # 草稿目录（P1 修复：统一路径 + 补齐读取端）
-    # ========================================================
+    # 路径推导与草稿读取已抽到 `core/document_draft.py`（单文件规模门禁）。
+    # 下面保留薄封装，维持 `Document._draft_dir()` / `read_draft()` /
+    # `list_drafts()` 这些既有 API 与测试 monkeypatch 入口。
     @staticmethod
     def _draft_dir() -> str:
-        """草稿目录（**绝对路径**，全模块唯一来源）
+        from core.document_draft import draft_dir
 
-        缺陷背景（已核实）：
-            原先 `_save_draft` 与 `delete_draft` 各自拼一份相对路径
-            `<仓库>/backup/drafts`，而 `main.py` 的 ensure_directories
-            建的是 `<DATA_DIR>/drafts`（即 `data/drafts`）——
-            两套路径互不相认。改为统一走应用根目录。
-        """
-        try:
-            from infrastructure.plugin_loader import app_root_dir
-
-            base = app_root_dir()
-        except Exception:  # pragma: no cover
-            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        return os.path.join(base, "backup", "drafts")
+        return draft_dir()
 
     @staticmethod
     def _draft_name(filepath: Optional[str]) -> str:
-        """由文件路径推导草稿文件名（无路径时返回空串）"""
-        if not filepath:
-            return ""
-        return hashlib.md5(filepath.encode("utf-8")).hexdigest()[:16] + ".draft"
+        from core.document_draft import draft_name
 
-    def draft_path(self) -> Optional[str]:
-        """当前文档的草稿文件路径（未命名文档返回 None）"""
-        name = self._draft_name(self.meta.filepath)
-        if not name:
-            return None
-        return os.path.join(self._draft_dir(), name)
+        return draft_name(filepath)
 
     @staticmethod
     def read_draft(path: str):
-        """读取草稿文件，返回 (原文路径, 正文) ；无法解析时返回 (None, None)
+        from core.document_draft import read_draft
 
-        格式（由 `_save_draft` 写入）::
-
-            # QingCao Draft
-            # Original: <路径或 (未命名)>
-            # Saved: <ISO 时间>
-            # Encoding: <编码>
-            # ---
-            <正文>
-
-        返回:
-            (original_path_or_empty, text) 或 (None, None)
-        """
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                head = [f.readline() for _ in range(5)]
-                text = f.read()
-        except Exception:
-            return None, None
-
-        if not head or not head[0].startswith("# QingCao Draft"):
-            return None, None
-
-        original = ""
-        for line in head[1:4]:
-            if line.startswith("# Original:"):
-                original = line.split(":", 1)[1].strip()
-        if original == "(未命名)":
-            original = ""
-        return original, text
+        return read_draft(path)
 
     @classmethod
     def list_drafts(cls) -> list:
-        """列出所有草稿，返回 [(路径, 原文路径, 正文, mtime)]（按时间倒序）"""
-        out = []
-        d = cls._draft_dir()
-        if not os.path.isdir(d):
-            return out
-        for name in os.listdir(d):
-            if not name.endswith(".draft"):
-                continue
-            p = os.path.join(d, name)
-            original, text = cls.read_draft(p)
-            if text is None:
-                continue
-            try:
-                mt = os.path.getmtime(p)
-            except OSError:
-                mt = 0.0
-            out.append((p, original or "", text, mt))
-        out.sort(key=lambda x: x[3], reverse=True)
-        return out
+        from core.document_draft import list_drafts
+
+        return list_drafts(cls._draft_dir())
+
+    def draft_path(self) -> Optional[str]:
+        """当前文档的草稿文件路径（未命名文档也返回稳定路径）"""
+        name = self._draft_name(self.meta.filepath)
+        if not name:
+            name = "untitled_%s.draft" % self._untitled_key
+        return os.path.join(self._draft_dir(), name)
+
+    def set_draft_text_getter(self, getter) -> None:
+        """注入草稿正文来源（EditorProxy 用，取**屏幕上的**文本）
+
+        修复（3-4）：大文件（>8 MiB）编辑期间不会同步 provider，
+        `get_text()` 拿到的是上次保存的旧快照 —— 崩溃后恢复出来的草稿
+        是旧内容，用户以为找回了未保存修改。
+        """
+        self._draft_text_getter = getter
+
+    def adopt_draft_origin(self, path: Optional[str]) -> None:
+        """标记"本文档由某份旧草稿恢复而来"
+
+        本文档第一次成功写出自己的草稿后，删除该源文件，避免下次启动
+        又提示一次、把同一份内容重复恢复成多个标签（3-3）。
+        """
+        self._draft_origin = path or None
 
     def _save_draft(self):
         """保存草稿到临时目录"""
@@ -1153,16 +1121,10 @@ class Document(QObject):
             draft_dir = self._draft_dir()
             os.makedirs(draft_dir, exist_ok=True)
 
-            # 使用文件路径哈希作为草稿名
-            # 未命名文档：原先用 `id(self)`（内存地址，每次运行都变）会被
-            # `delete_draft()`（无 filepath 直接 return）永久遗弃成孤儿。
-            # 现改为按标签序号稳定命名，与 autosave 的 untitled_N 对齐。
-            if self.meta.filepath:
-                name = self._draft_name(self.meta.filepath)
-            else:
-                name = "untitled_%d.draft" % getattr(self, "_untitled_index", 0)
-
-            draft_file = os.path.join(draft_dir, name)
+            # 使用文件路径哈希作为草稿名；未命名文档用实例唯一标识
+            draft_file = self.draft_path()
+            if not draft_file:
+                return
 
             # 原子写：先前缀临时文件，成功后替换，避免写一半留下坏草稿
             tmp_file = draft_file + ".tmp"
@@ -1172,10 +1134,31 @@ class Document(QObject):
                 f.write(f"# Saved: {datetime.datetime.now().isoformat()}\n")
                 f.write(f"# Encoding: {self.meta.encoding}\n")
                 f.write("# ---\n")
-                f.write(self.get_text())
+                # 优先取屏幕文本：大文件编辑期间 provider 是旧快照（3-4）
+                text = None
+                if self._draft_text_getter is not None:
+                    try:
+                        text = self._draft_text_getter()
+                    except Exception:
+                        text = None
+                if text is None:
+                    text = self.get_text()
+                f.write(text)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp_file, draft_file)
+            self._draft_path_used = draft_file
+
+            # 由旧草稿恢复的文档：新草稿已安全落盘，删除源文件，
+            # 避免下次启动重复提示、重复恢复成多个标签（3-3）
+            if self._draft_origin and os.path.abspath(
+                self._draft_origin
+            ) != os.path.abspath(draft_file):
+                try:
+                    os.remove(self._draft_origin)
+                except Exception:
+                    pass
+                self._draft_origin = None
 
         except Exception as e:
             print(f"[Document] 草稿保存失败: {e}")
@@ -1185,15 +1168,23 @@ class Document(QObject):
 
         注意：调用方必须确保"内容已确实保存成功"，否则会丢掉唯一的
         崩溃恢复副本（见 `close_document` 的修复说明）。
+
+        修复（3-3）：同时删除"本次会话实际写出的草稿"——另存为之后
+        `draft_path()` 会变成新路径的哈希，旧的未命名草稿不会被清理。
         """
-        draft_file = self.draft_path()
-        if not draft_file:
-            return
-        try:
-            if os.path.exists(draft_file):
-                os.remove(draft_file)
-        except Exception:
-            pass
+        targets = []
+        current = self.draft_path()
+        if current:
+            targets.append(current)
+        if self._draft_path_used and self._draft_path_used not in targets:
+            targets.append(self._draft_path_used)
+        for draft_file in targets:
+            try:
+                if os.path.exists(draft_file):
+                    os.remove(draft_file)
+            except Exception:
+                pass
+        self._draft_path_used = None
 
     # ========================================================
     # 语言识别

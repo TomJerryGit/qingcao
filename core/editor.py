@@ -150,6 +150,13 @@ class EditorProxy(
         self.sc = scintilla
         self.document = document
 
+        # 草稿正文取**屏幕文本**：大文件（>8 MiB）编辑期间 provider 不是
+        # 实时同步的，用它写草稿会得到上次保存的旧快照（审计 3-4）。
+        try:
+            document.set_draft_text_getter(self._draft_text)
+        except Exception:
+            pass
+
         # 反向引用：让"只拿到 QScintilla 控件"的组件（例如 VimMode）
         # 能找到本代理，从而使用**自研撤销栈**。
         #

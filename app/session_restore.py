@@ -577,6 +577,17 @@ class SessionRestoreMixin:
                 except Exception:
                     pass
 
+                # 接管源草稿：先让新文档写出自己的草稿（成功后才删源文件），
+                # 否则同一份内容会在每次启动被重复恢复（审计 3-3）。
+                try:
+                    doc = getattr(proxy, "document", None) if proxy is not None else None
+                    if doc is not None and hasattr(doc, "adopt_draft_origin"):
+                        doc.meta.modified = True
+                        doc.adopt_draft_origin(d.get("path"))
+                        doc._save_draft()
+                except Exception as e:
+                    print(f"[Session] 接管草稿失败: {e}")
+
                 restored += 1
             except Exception as e:
                 print(f"[Session] 恢复草稿失败: {e}")

@@ -7,6 +7,7 @@
     QINGCAO_MMAP_SAVE_MIN_MB 可覆盖最小文件阈值（默认 10MB，测试用）。
 """
 
+import hashlib
 import io
 import os
 import struct
@@ -16,7 +17,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_MIN_MB = 10.0
 JOURNAL_REL = os.path.join("data", "edit_journal")
-MAGIC = b"QCJ1"
+MAGIC = b"QCJ1"        # 旧格式：无原路径，已不再写入（仅兼容读取）
+MAGIC2 = b"QCJ2"       # 新格式：头部带原文件绝对路径
 _CHUNK = 1 << 16
 
 
@@ -95,12 +97,25 @@ def can_incremental_save(old: bytes, new: bytes, min_size: int = None) -> bool:
 
 
 def _write_journal(path: str, old: bytes, spans) -> str:
-    """只记录差异区间的旧字节（小 journal，崩溃可恢复）"""
+    """只记录差异区间的旧字节（小 journal，崩溃可恢复）
+
+    修复（审计 2-5）：文件名里同时带上一段路径哈希（避免不同目录下的
+    同名文件互相覆盖），并在**头部写入原文件绝对路径** ——
+    旧实现恢复时只按 basename 拼 `ROOT`，会把内容写回仓库根目录，
+    甚至覆盖 `main.py` 这类同名文件。
+    """
     d = journal_dir()
     os.makedirs(d, exist_ok=True)
-    jpath = os.path.join(d, "%s.%d.journal" % (os.path.basename(path), int(time.time() * 1000)))
+    target = os.path.abspath(path)
+    digest = hashlib.sha1(target.encode("utf-8", "replace")).hexdigest()[:8]
+    jpath = os.path.join(
+        d, "%s.%s.%d.journal" % (os.path.basename(target), digest, int(time.time() * 1000))
+    )
+    head = target.encode("utf-8", "replace")
     buf = bytearray()
-    buf += MAGIC
+    buf += MAGIC2
+    buf += struct.pack("<I", len(head))
+    buf += head
     buf += struct.pack("<I", len(spans))
     for start, end in spans:
         buf += struct.pack("<QI", start, end - start)
@@ -113,10 +128,25 @@ def _write_journal(path: str, old: bytes, spans) -> str:
 
 
 def _read_journal(jpath: str):
+    """返回 (原文件路径 or None, records or None)
+
+    * `QCJ2`：带原路径，records 为区间备份；
+    * `QCJ1`：旧格式，无原路径（返回 None 路径，恢复时只跳过）；
+    * 其它：返回 (None, None)（旧版全文 journal）。
+    """
     data = io.open(jpath, "rb").read()
-    if not data.startswith(MAGIC):
-        return None
-    pos = len(MAGIC)
+    if data.startswith(MAGIC2):
+        pos = len(MAGIC2)
+        (plen,) = struct.unpack_from("<I", data, pos)
+        pos += 4
+        target = data[pos : pos + plen].decode("utf-8", "replace")
+        pos += plen
+    elif data.startswith(MAGIC):
+        target = None
+        pos = len(MAGIC)
+    else:
+        return None, None
+
     (count,) = struct.unpack_from("<I", data, pos)
     pos += 4
     records = []
@@ -125,7 +155,7 @@ def _read_journal(jpath: str):
         pos += 12
         records.append((start, data[pos : pos + length]))
         pos += length
-    return records
+    return target, records
 
 
 def _restore_records(target: str, records):
@@ -242,7 +272,7 @@ def maybe_incremental_save(target: str, new_bytes: bytes, clear_dirty=None):
         _record("fallback", size=len(old), target=str(target), error=str(e)[:200])
         print(f"[mmap-save] 增量保存失败，回退全量: {e}")
         try:
-            records = _read_journal(jpath)
+            _tgt, records = _read_journal(jpath)
             if records:
                 _restore_records(target, records)
             else:
@@ -265,23 +295,27 @@ def pending_journals():
 
 
 def recover_journal(journal_path: str, repo_root: str = None):
-    """从 journal 恢复原文件（文件名格式: <basename>.<ts>.journal）"""
-    name = os.path.basename(journal_path)
-    base = name.rsplit(".", 2)[0]
-    root = repo_root or ROOT
-    target = os.path.join(root, base)
-    if not os.path.exists(target):
+    """从 journal 恢复原文件
+
+    修复（审计 2-5）：目标路径取自 journal 头部记录的**原绝对路径**。
+    旧格式没有路径信息时**不再猜测**到 `ROOT` —— 那会把内容写回仓库根，
+    甚至覆盖 `main.py` 一类同名文件；现在只跳过并保留 journal。
+    """
+    target, records = _read_journal(journal_path)
+    if records is None:
+        print(f"[mmap-save] 恢复跳过（旧版全文 journal，无原路径）: {journal_path}")
+        return False
+    if not target:
+        print(f"[mmap-save] 恢复跳过（journal 未记录原路径）: {journal_path}")
+        return False
+    if not os.path.isfile(target):
         print(f"[mmap-save] 恢复跳过（目标不存在）: {target}")
         return False
-    records = _read_journal(journal_path)
-    if records is None:
-        # 兼容旧版全文 journal
-        import shutil
-
-        with io.open(journal_path, "rb") as f, io.open(target, "wb") as out:
-            shutil.copyfileobj(f, out)
-    else:
+    try:
         _restore_records(target, records)
+    except Exception as e:
+        print(f"[mmap-save] 恢复失败 {target}: {e}")
+        return False
     os.remove(journal_path)
     _record("recovery", target=target)
     print(f"[mmap-save] 已从 journal 恢复: {target}")

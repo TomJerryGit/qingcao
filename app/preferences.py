@@ -138,8 +138,11 @@ DEFAULTS: Dict[str, Any] = {
     "auto_save": False,
     "auto_save_interval": 120,  # 秒
     "auto_save_on_focus_loss": False,
-    "trim_trailing_whitespace": True,
-    "insert_final_newline": True,
+    # 审计 3-5：两项默认改为**关闭**。
+    # 它们会在普通 Ctrl+S 时改写用户文件的字节（裁掉 Markdown 行尾双空格、
+    # 给无末尾换行的文件补一个），且产生整文件 diff。需要的人可在设置里开。
+    "trim_trailing_whitespace": False,
+    "insert_final_newline": False,
     "ensure_single_final_newline": True,
     "auto_reload": True,
     "auto_reload_confirm": True,
@@ -225,7 +228,10 @@ DEFAULTS: Dict[str, Any] = {
     "log_max_size": 10,  # MB
     "crash_report": False,
     "telemetry": False,
-    "check_update": True,
+    # 审计 2-2：默认**不联网**；首次启动会询问一次并把答案写进
+    # `check_update` / `update_check_asked`。
+    "check_update": False,
+    "update_check_asked": False,
     "update_channel": "stable",  # stable / beta / dev
     "portable_mode": False,
     "gist_id": "",

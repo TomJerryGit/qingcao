@@ -336,7 +336,23 @@ class TabOpenCloseMixin:
 
                 if ret == QMessageBox.Save:
                     try:
-                        proxy.save_file()
+                        saved_ok = proxy.save_file()
+                        if not saved_ok:
+                            # 保存被阻止（外部修改 / 编码不可表示）时给出原因，
+                            # 否则用户点了"保存"却什么都没发生。
+                            try:
+                                if proxy.has_external_change():
+                                    QMessageBox.warning(
+                                        self, "保存被阻止",
+                                        "文件已被其它程序修改，未覆盖保存。\n"
+                                        "请先处理冲突，再关闭标签。")
+                                elif proxy.text_not_encodable():
+                                    QMessageBox.warning(
+                                        self, "保存被阻止",
+                                        "当前编码无法表示部分字符，未保存。\n"
+                                        "请改用 UTF-8 另存为后再关闭。")
+                            except Exception:
+                                pass
                         if proxy.is_modified:
                             # 保存失败或用户取消
                             return False
