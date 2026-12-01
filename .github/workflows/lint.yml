@@ -52,6 +52,10 @@ jobs:
       # P1-1：防止版本号再次漂移
       - name: Check version consistency
         run: python tools/check_version.py
+      # 附录 P：锁文件必须带 hash 且与 requirements.txt 一致，
+      # 否则"可复现安装"只是一句口号（新增依赖忘补 hash 会在这里红）。
+      - name: Check dependency lock (hashes required)
+        run: python tools/check_lock.py --require-hashes
 
   translations:
     runs-on: ubuntu-latest

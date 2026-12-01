@@ -115,6 +115,24 @@ def missing_hashes(entries: list) -> list:
     ]
 
 
+def strip_hashes(text: str) -> str:
+    """去掉 `--hash` 选项与续行符，得到等价的纯版本清单
+
+    `pip-audit` 不解析带 hash 的 requirements（会直接报错），而审计只需要
+    "装了哪些版本"，因此生成一份无 hash 的临时副本给它。
+    """
+    lines = []
+    for entry in parse_entries(text):
+        if entry["kind"] != "pin":
+            lines.append(entry["text"])
+            continue
+        head = "%s==%s" % (entry["name"], entry["version"])
+        if entry.get("marker"):
+            head += " ; %s" % entry["marker"]
+        lines.append(head)
+    return "\n".join(lines) + "\n"
+
+
 def fetch_sha256(
     name: str, version: str, index: str = DEFAULT_INDEX, timeout: float = 30.0
 ) -> list:
@@ -143,6 +161,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="只报告缺少 hash 的依赖")
     ap.add_argument("--write", action="store_true", help="补齐并写回锁文件")
+    ap.add_argument(
+        "--strip-out",
+        metavar="PATH",
+        help="写出不含 --hash 的等价清单（供 pip-audit 使用）",
+    )
     ap.add_argument("--index", default=DEFAULT_INDEX, help="索引基地址（可用镜像）")
     args = ap.parse_args(argv)
 
@@ -152,6 +175,13 @@ def main(argv=None) -> int:
 
     with open(LOCK_FILE, encoding="utf-8") as f:
         text = f.read()
+
+    if args.strip_out:
+        with open(args.strip_out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(strip_hashes(text))
+        print("[gen_hash] 已写出无 hash 清单 → %s" % args.strip_out)
+        return 0
+
     entries = parse_entries(text)
     missing = missing_hashes(entries)
 

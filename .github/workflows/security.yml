@@ -45,9 +45,13 @@ jobs:
         # 原先无条件 `cat` 会让干净的构建也失败（bash -e）。这里改为：
         #   * 先保存退出码，再按需打印报告；
         #   * 有漏洞时把报告打到日志（便于修复），但仍以非零退出让流水线变红。
+        #
+        # 修复（附录 P.5）：pip-audit 不解析带 `--hash` 的 requirements，
+        # 先由 tools/gen_lock_hashes.py 写出无 hash 的等价清单再审计。
         run: |
           set +e
-          python -m pip_audit -r requirements-lock.txt --format markdown --output pip-audit-lock.md
+          python tools/gen_lock_hashes.py --strip-out .audit-lock.txt
+          python -m pip_audit -r .audit-lock.txt --format markdown --output pip-audit-lock.md
           status=$?
           if [ -f pip-audit-lock.md ]; then
             cat pip-audit-lock.md

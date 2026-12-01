@@ -117,4 +117,27 @@ def test_gen_hash_skips_failed_fetch():
     mod = _load_gen()
     entries = mod.parse_entries("requests==2.34.2\n")
     assert mod.fill_hashes(entries, fetcher=lambda n, v, i: []) == 0
-    assert "requests==2.34.2\n" == mod.render_entries(entries)
+    assert mod.render_entries(entries) == "requests==2.34.2\n"
+
+
+def test_strip_hashes_produces_auditable_pins():
+    """pip-audit 不认 --hash：剥离后应是纯版本清单且版本不变"""
+    mod = _load_gen()
+    lock = (
+        "# -*- coding: utf-8 -*-\n"
+        "requests==2.34.2 \\\n"
+        "    --hash=sha256:aaa \\\n"
+        "    --hash=sha256:bbb\n"
+        'pywinpty==3.1.2 ; sys_platform == "win32" \\\n'
+        "    --hash=sha256:ccc\n"
+    )
+    stripped = mod.strip_hashes(lock)
+    assert "--hash" not in stripped
+    assert "\\" not in stripped
+    assert "requests==2.34.2" in stripped
+    assert 'pywinpty==3.1.2 ; sys_platform == "win32"' in stripped
+    assert stripped.startswith("# -*- coding: utf-8 -*-")
+
+    # 剥离前后版本一致
+    plain = dict(line.split("==", 1) for line in stripped.splitlines() if "==" in line)
+    assert plain["requests"] == "2.34.2"

@@ -906,5 +906,17 @@ python tools/check_lock.py --require-hashes
 
 工具含离线单测（注入 fetcher 校验渲染/解析往返），不依赖网络。
 
+### P.5 带 hash 的锁文件与 `pip-audit` 的冲突
+
+锁文件补上 sha256 后，Security Audit 立刻变红（6 秒即失败，不是网络）：
+
+- `pip-audit` 的 requirements 解析**不接受 `--hash` 行**；
+- 而审计只需要"装了哪些版本"，不需要校验下载产物。
+
+解决：`tools/gen_lock_hashes.py --strip-out` 生成一份等价的**无 hash 清单**
+供 `pip-audit` 使用（版本与 marker 完全一致，仅去掉 hash 与续行符），
+审计结论对同一组版本依然成立。同时把 `python tools/check_lock.py
+--require-hashes` 接进 `version-consistency` job —— 新增依赖忘补 hash 会红。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
