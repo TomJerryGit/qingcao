@@ -93,6 +93,12 @@ class PluginProcess:
             except Exception:
                 self.proc.kill()
         self._dead.set()
+        for th in (self._thread, getattr(self, "_stderr_thread", None)):
+            try:
+                if th is not None and th.is_alive():
+                    th.join(timeout=1)
+            except Exception:
+                pass
 
     def is_alive(self):
         return self.proc is not None and self.proc.poll() is None

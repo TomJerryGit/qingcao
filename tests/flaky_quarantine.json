@@ -1,5 +1,3 @@
 {
-  "tests": [
-    "tests/test_v226_isolated_e2e.py::test_isolated_debugger_breakpoint"
-  ]
+  "tests": []
 }
