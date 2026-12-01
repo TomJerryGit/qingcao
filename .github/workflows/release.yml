@@ -12,6 +12,10 @@ jobs:
   build-release:
     runs-on: [self-hosted, windows, x64]
     timeout-minutes: 120
+    # 证书 Base64 提到 job 级：GitHub Actions 在求值某个 step 的 `if` 时
+    # 拿不到该 step 自己 env 块里的变量，原写法条件恒为 false（P1-9）。
+    env:
+      SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
     steps:
       - name: Checkout (SSH)
         shell: powershell
@@ -43,7 +47,9 @@ jobs:
           $log = "D:\actions-runner\release.log"
           python --version 2>&1 | Out-File $log -Append -Encoding utf8
           python -m pip install --upgrade pip 2>&1 | Select-Object -Last 3 | Out-File $log -Append -Encoding utf8
-          & python -m pip install -r requirements.txt pyinstaller 2>&1 | Select-Object -Last 6 | Out-File $log -Append -Encoding utf8
+          # 审计 5-4：发布构建必须安装**锁文件**（精确版本），
+          # 而不是 requirements.txt 的范围约束 —— 否则每次发布的依赖都不同。
+          & python -m pip install -r requirements-lock.txt pyinstaller 2>&1 | Select-Object -Last 6 | Out-File $log -Append -Encoding utf8
           "pip_rc=$LASTEXITCODE" | Out-File $log -Append -Encoding utf8
           if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
           "DEPS_OK" | Out-File $log -Append -Encoding utf8
@@ -136,6 +142,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           QINGCAO_PLUGIN_SIGN_KEY: ${{ secrets.QINGCAO_PLUGIN_SIGN_KEY }}
+          # 强制签名：密钥缺失/签名失败/验签自检失败一律中止发布
+          QINGCAO_REQUIRE_SIGNING: "1"
         run: |
           $ErrorActionPreference = "Continue"
           $out = "D:\actions-runner\publish_utf8.log"

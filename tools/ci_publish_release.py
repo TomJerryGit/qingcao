@@ -145,22 +145,58 @@ def compose_body(body: str, zip_path: str, sha_path: str, prev_size: float = Non
 
 
 def sign_release_zip(zip_path: str):
-    """有签名私钥时生成 <zip>.sig；无密钥返回 None（保持兼容）。"""
+    """有签名私钥时生成 <zip>.sig 并自检；无密钥返回 None。
+
+    修复（P1-7）：原实现在签名异常时 `except` 后静默跳过，导致
+    "配了密钥但签名失败"也能发布未签名资产，而 `.sig` 又不在必需清单里，
+    流水线照样 RELEASE_OK。现在签名/写盘/验签任一失败都直接中止发布。
+    """
     key = (os.environ.get("QINGCAO_PLUGIN_SIGN_KEY") or "").strip()
-    if not key or not os.path.exists(zip_path):
+    if not key:
+        if os.environ.get("QINGCAO_REQUIRE_SIGNING") == "1":
+            raise SystemExit(
+                "[release] 已启用强制签名（QINGCAO_REQUIRE_SIGNING=1），"
+                "但未配置 QINGCAO_PLUGIN_SIGN_KEY"
+            )
+        print("[release] 未配置签名私钥，将发布未签名资产（建议在 CI 设 QINGCAO_REQUIRE_SIGNING=1）")
         return None
+    if not os.path.exists(zip_path):
+        raise SystemExit("[release] 待签名文件不存在: %s" % zip_path)
+
     try:
         from sign_plugin import sign_bytes
 
         data = open(zip_path, "rb").read()
-        sig_path = zip_path + ".sig"
-        with open(sig_path, "w", encoding="ascii", newline="\n") as f:
-            f.write(sign_bytes(data, key))
-        print("[release] 已签名安装包: %s" % os.path.basename(sig_path))
-        return sig_path
+        sig_text = sign_bytes(data, key)
     except Exception as e:
-        print("[release] 安装包签名失败（跳过）:", e)
-        return None
+        raise SystemExit("[release] 安装包签名失败: %s" % e)
+
+    sig_path = zip_path + ".sig"
+    try:
+        with open(sig_path, "w", encoding="ascii", newline="\n") as f:
+            f.write(sig_text)
+    except Exception as e:
+        raise SystemExit("[release] 写入签名文件失败: %s" % e)
+
+    # 发布前自检：用信任清单里的公钥验签，坏签名不允许上传
+    try:
+        from core.plugin_signature import load_trusted_keys, verify_ed25519
+
+        keys = load_trusted_keys()
+        ok = any(
+            verify_ed25519(data, sig_text, [k["public"]])[0]
+            for k in keys.values()
+            if not k.get("revoked")
+        )
+    except SystemExit:
+        raise
+    except Exception as e:
+        raise SystemExit("[release] 签名自检异常: %s" % e)
+    if not ok:
+        raise SystemExit("[release] 签名自检失败：无法用 resources/trusted_keys.json 验证")
+
+    print("[release] 已签名并自检通过: %s" % os.path.basename(sig_path))
+    return sig_path
 
 
 def needed_asset_names(version: str, signed: bool = False):

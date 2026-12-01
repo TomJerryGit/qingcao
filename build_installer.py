@@ -44,7 +44,7 @@ def generate_version_iss() -> bool:
         print("[OK] 版本文件: installer_version.iss (v%s)" % __version__)
         return True
     except Exception as e:
-        print("[WARN] 生成版本文件失败: %s" % e)
+        print("[ERROR] 生成版本文件失败: %s" % e)
         return False
 
 
@@ -101,7 +101,12 @@ def main():
         print("[WARN] 图标不存在: " + icon)
 
     # 4. 生成版本文件（C4 修复）
-    generate_version_iss()
+    # 审计 5-1：生成失败必须中止。否则 installer.iss 会沿用仓库里遗留的
+    # 旧版本号，产出 QingCaoEditor_Setup_v<旧版本>.exe，而资产校验期望
+    # 新版本 —— 发布链路会在最后一步才失败。
+    if not generate_version_iss():
+        print("[ERROR] 无法生成 installer_version.iss，已中止")
+        return 1
 
     # 5. 运行 Inno Setup 编译
     print()

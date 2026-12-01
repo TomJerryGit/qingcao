@@ -31,15 +31,18 @@ jobs:
       - name: Install pip-audit
         run: python -m pip install --upgrade pip-audit
       - name: Audit source requirements
+        # 范围约束（>=）无法穷举，结果依赖当时的索引状态，保留非阻断
         continue-on-error: true
         run: |
           python -m pip_audit -r requirements.txt             --format markdown --output pip-audit-source.md || true
           cat pip-audit-source.md 2>/dev/null || true
-      - name: Audit locked requirements
-        continue-on-error: true
+      - name: Audit locked requirements (blocking)
+        # 锁文件是发布实际使用的依赖集合：发现漏洞必须让流水线变红。
+        # 修复（P1-8）：原先 continue-on-error + `|| true`，永远为绿，
+        # 使 docs 里的"无已知漏洞"变成一次性人工结论而非持续保证。
         run: |
-          python -m pip_audit -r requirements-lock.txt --format markdown --output pip-audit-lock.md || true
-          cat pip-audit-lock.md 2>/dev/null || true
+          python -m pip_audit -r requirements-lock.txt --format markdown --output pip-audit-lock.md
+          cat pip-audit-lock.md
 
       - name: Audit Linux CI requirements
         continue-on-error: true

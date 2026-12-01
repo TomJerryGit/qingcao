@@ -112,6 +112,24 @@ def main(argv=None):
         else:
             problems.append("installer.iss 中找不到 MyAppVersion")
 
+    # ---- 2b. installer_version.iss（由 build_installer.py 生成） ----
+    # 审计 5-1：该文件曾被提交成 2.26.38 而 VERSION 已是 2.26.43，
+    # installer.iss 优先 include 它 → 产出旧版本号的安装包，
+    # 直到发布校验最后一步才失败。
+    gen_iss = os.path.join(ROOT, "installer_version.iss")
+    if os.path.exists(gen_iss):
+        m = re.search(r'#define\s+MyAppVersion\s+"([^"]+)"', read_text(gen_iss))
+        if not m:
+            problems.append("installer_version.iss 中找不到 MyAppVersion")
+        elif _base(m.group(1)) != _base(version):
+            problems.append(
+                "installer_version.iss MyAppVersion = %r，应为 %r"
+                "（重新运行 python build_installer.py 生成）"
+                % (m.group(1), version)
+            )
+        elif verbose:
+            print("  OK  installer_version.iss = %s" % m.group(1))
+
     # ---- 3. README ----
     readme = os.path.join(ROOT, "README.md")
     if os.path.exists(readme):

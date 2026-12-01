@@ -1,5 +1,10 @@
-﻿# 青草编辑器直接依赖锁定（Windows 构建环境，2026-11-26）
+# 青草编辑器直接依赖锁定（Windows 构建环境，2026-12-01）
 # 用途：可复现安装/审计；传递依赖仍由 pip 解析。
+#
+# 说明（审计 5-4）：本文件是**精确版本**清单，不含 hash。/hash 需由
+# `pip-compile --generate-hashes` 在联网环境生成；在此之前至少保证：
+#   * 发布构建安装的是本文件（.github/workflows/release.yml），而不是范围约束；
+#   * `tools/check_lock.py` 校验本文件与 requirements.txt 保持一致。
 PyQt5==5.15.11
 PyQt5-sip==12.19.0
 QScintilla==2.14.1
@@ -10,3 +15,4 @@ pywinpty==3.1.2 ; sys_platform == "win32"
 keyring==25.7.0
 reportlab==5.0.1
 pypinyin==0.55.0
+cryptography==50.0.1
