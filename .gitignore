@@ -163,6 +163,10 @@ plugin_report.txt
 crash.log
 session.json
 
+# ---- 生成物（审计 P：installer 版本文件由 build_installer.py 生成） ----
+# 由 tools/check_version.py 在 CI 校验一致性，无需入库。
+/installer_version.iss
+
 release_runtime/
 
 tools/procdump/
