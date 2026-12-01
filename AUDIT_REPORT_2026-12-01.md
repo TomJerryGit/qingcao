@@ -740,3 +740,38 @@ git rm Hello.java test.py
 
 **结论**：此前在受限沙箱中出现的 11 个失败（命名管道、子目录写入）全部是**环境限制**，
 本次全量确认它们与本轮改动无关；改动后的代码库在真实环境下**全量通过**。
+
+---
+
+## 附录 O：CI 现状核查（推送后发现的新问题）
+
+推送后通过 GitHub API 核对 check suites，发现两处红，其中一处是**历史遗留**：
+
+| 项 | 事实 | 性质 |
+|---|---|---|
+| `Lint & Test` → `lint` | `Ruff format check (tools & tests only)` 失败；`ruff check` 本身通过 | **在本次改动之前就已红**：提交 `bdf7d39`（改动前 `origin/main`）的 check suite 已是 `failure`，且该套件含 4 个 job，与 `Lint & Test` 结构一致 |
+| `Security Audit` | 新改为阻断的 `Audit locked requirements (blocking)` 失败 | 门禁**首次真正生效**即抓到问题（旧实现是 `continue-on-error` + `|| true`，永远绿） |
+
+### O.1 根因：ruff 版本不一致 + 从未格式化
+
+- CI 钉 `ruff==0.16.7`，开发机是 `0.17.5`，两个版本的 formatter 判定不同；
+- `tools/ tests/` 里有 **14 个文件从未被格式化**（13 个测试 + `tools/release_verify.py`），
+  因此这道门禁从上线起就没真正通过过。
+
+### O.2 附带发现：ruff 0.17.5 的渲染 bug
+
+10 个含中文的测试文件在 `ruff format --check` **渲染差异**时会 panic：
+
+```
+Annotation range `0..641` is beyond the end of buffer `639`
+thread 'main' panicked at crates/ruff_annotate_snippets/src/renderer/source_map.rs:185
+```
+
+实测 `ruff format`（写模式）对同一文件**正常**，格式化后再 `--check` 通过 ——
+即崩溃只发生在"要显示 diff"的路径，不影响修复。已用临时副本逐一验证。
+
+### O.3 处置
+
+- `lint.yml`：ruff 钉到 **0.17.5**（与开发机一致），格式门禁改为 `ruff format --diff tools tests`，失败时日志直接给出差异；
+- 执行一次 `ruff format tools tests` 后提交；
+- `Security Audit` 待取失败日志后判定：CVE（升版本）还是版本在公开索引无法解析（重建锁文件）。

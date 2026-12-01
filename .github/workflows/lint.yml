@@ -22,22 +22,23 @@ jobs:
       - name: Install linters
         # P2 修复：原工作流同时运行 ruff / black / isort，但仓库
         # 没有任何 lint 配置，且 black 会对 179 个文件产生格式化
-        # 差异 —— CI 必然失败，形同虚设。
+        # 差异 —— CI 必然失败，形同虚设。现在以 **ruff** 作为唯一
+        # 门禁：isort 由 I001 覆盖，缺陷由 F821/F811 等覆盖。
         #
-        # 现在：仓库新增了 pyproject.toml（ruff / black / isort /
-        # pytest 配置），并以 **ruff** 作为唯一的 lint 门禁：
-        #   * ruff 的 isort 规则（I001）覆盖导入排序；
-        #   * ruff 检查实际缺陷（F821 未定义名、F811 重定义等）。
-        # black 仅在 tools/ 与 tests/ 上做格式校验，避免对
-        # 历史代码产生大规模无意义 diff。
+        # 审计 5-x：版本必须与开发机一致。原先钉 0.16.7、本地却是
+        # 0.17.5，两个版本的 formatter 判定不同 → `Ruff format check`
+        # 在 main 上长期为红却没人发现。统一到 0.17.5，并在本地用
+        # 同一版本执行 `ruff format tools tests`。
         run: |
-          pip install ruff==0.16.7
+          pip install ruff==0.17.5
 
       - name: Run ruff
         run: ruff check . --output-format=github
 
       - name: Ruff format check (tools & tests only)
-        run: ruff format --check tools tests
+        # 用 --diff 而不是 --check：失败时日志里直接给出需要改的差异，
+        # 不用再让维护者本地复现。
+        run: ruff format --diff tools tests
 
   version-consistency:
     runs-on: ubuntu-latest
