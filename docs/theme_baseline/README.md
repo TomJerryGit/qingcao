@@ -22,7 +22,8 @@ python tools/theme_e2e_screenshots.py --check --json data/theme_baseline_check.j
 
 ## 环境要求
 
-- Windows 10/11，当前屏幕 800×600 逻辑尺寸；
+- Windows 10/11，当前窗口 1100×780；
+- Lite 默认只截 4 张窗口图（插件面板默认隐藏）；
 - 需真实窗口渲染（不要设置 `QT_QPA_PLATFORM=offscreen`）；
 - 建议在发布前、主题/菜单/QSS 改动后运行。
 
