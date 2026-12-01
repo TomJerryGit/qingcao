@@ -1,0 +1,742 @@
+# 独立审计报告 · 青草编辑器 QingCao Editor v2.26.43
+
+| 项目 | 内容 |
+|---|---|
+| 审计对象 | `D:\QingCaoEditor`，HEAD `bdf7d39`（`main`，工作区干净） |
+| 版本 | 2.26.43（`VERSION` / `version.py` 一致） |
+| 规模 | 生产代码 291 文件 / 约 85k 行；测试 299 文件 / 24k 行；合计约 131k 行 |
+| 运行环境 | Windows，Python 3.11.9，PyQt5 5.15.11，QScintilla 2.14.1 |
+| 审计方式 | 只读静态审计 + 针对性实测（不修改被审代码）+ 5 路并行深审 |
+| 审计日期 | 2026-12-01 |
+
+**证据分级**（全文统一）：
+
+- **实测**：本机运行代码/命令复现得到的结果，附命令与输出；
+- **读码**：逐行读代码确认的确定性缺陷（附 `file:line` 与原文）；
+- **静态**：依赖时序/运行时的推断，未闭环复现，按可能性标注。
+
+---
+
+## 0. 结论摘要
+
+这是一个**工程素养明显高于同类单人项目**的软件：模块拆分彻底、ruff 全绿、保存路径做了 `fsync` + `os.replace` 原子替换与共享冲突退避重试、崩溃草稿有恢复链路、插件权限做了 API 级门控并在启动路径真正接线。它的问题不在"粗糙"，而在**边界与收尾**。
+
+本次审计确认 **1 个 P0（静默数据丢失）+ 9 个 P1**。最值得立即处理的三件事：
+
+1. **P0-1 大文件保存会静默截断**（已实测复现）：>8 MiB 的文件增长后保存，超出旧块数的内容被丢弃，文件被原子地写成截断版本，`save_file()` 仍返回 `True`，并会删除草稿。这是"用户丢数据却毫无提示"级别的问题。
+2. **插件市场信任边界建立在未校验的远端数据上**（读码）：注册表 JSON 的 `name`、`dependencies`、`signature` 字段均未校验即进入"拼路径 → `shutil.rmtree` → 解压""`pip install`""缺签名直接放行"三条路径。恶意或被劫持的注册表 = 一次点击后的任意写盘/代码执行。
+3. **发布完整性承诺未闭环**（读码）：签名失败被 `except` 吞掉、`.sig` 不进必需资产清单、验签步骤排在发布**之后**，且签名依赖 `cryptography` 根本不在 `requirements.txt` 里。文档宣称的 "SHA256 + Ed25519 + 自动验签" 事实上无法由流水线保证。
+
+同时必须说明：**没有发现**"用户无感知即可远程代码执行"的 P0 级漏洞（插件体系按设计就是同进程任意代码，不构成越权）。
+
+---
+
+## 1. 范围与方法
+
+| 维度 | 覆盖内容 |
+|---|---|
+| 安全 / 信任边界 | 不可信输入（注册表、插件包、工作区文件、会话文件、剪贴板）、凭据存储、TLS、本地 IPC、发布与供应链 |
+| 数据完整性 | 保存原子性、编码/换行往返、崩溃草稿、大文件、外部修改冲突、多实例 |
+| 并发 / Qt 生命周期 | 线程与信号、QObject 销毁后访问、进程监督者、LSP、搜索线程、热重载 |
+| 发布 / 工程 | 依赖固定、CI 门禁、签名、安装器版本、打包范围、文档一致性 |
+
+方法：
+
+- `ruff check .`（全仓静态检查，退出码 0）；
+- 只读通读关键路径，并对高风险点做**最小复现**（见附录 A）；
+- 5 路独立深审（输入/凭据/并发/数据/发布），交叉比对后**逐条由主审复核**，未复核的口径已标注；
+- 与项目既有审计文档（`docs/audit_*.md`、`docs/security_audit_v2.26.42.md`）对照，只报告"新增/仍存在/声称已修但未修"的问题，不重复其已闭环结论。
+
+---
+
+## 2. 基线事实
+
+| 检查 | 结果 |
+|---|---|
+| `ruff check .` | **0 错误**（与其 CI 宣称一致） |
+| 测试收集 | **1,476** 个节点 / 299 个测试文件（`--collect-only` 按文件求和；项目文档记录的 1,254 为 v2.25.0 时数据）。本轮补充回归用例后为 **1,494** 个 |
+| 全量测试运行 | **真机全量已通过**：1,533 passed / 5 skipped / 0 failed（见附录 N，完全权限会话）。此前受限沙箱中的 11 个失败均为环境因素（命名管道、子目录写入） |
+| 生产代码 `TODO/FIXME` | 53 处 |
+| 发行包实测 | `release_runtime/v2.26.43/_internal/` 内含 `docs/` **291 个文件**、`session.json`、`data/`、`backup/` |
+| dist 产物 | `dist/QingCaoEditor-v2.26.38-windows.zip`（**与 VERSION 2.26.43 不一致**） |
+
+### 2.1 全量测试 11 个失败的逐条归因
+
+| # | 测试 | 错误 | 归因 |
+|---|---|---|---|
+| 1 | `test_instance_broadcast::test_open_close_events` | `InstanceBroadcaster.start()` 返回 `False` | 命名管道被沙箱禁用 |
+| 2 | `test_multi_instance_smoke` | `[smoke] client 连接失败`，子进程退出 1 | 命名管道被沙箱禁用 |
+| 3 | `test_plugin_batch4::test_bench_realistic_and_ai_fast` | `PermissionError: data/plugin_bench.json` | 子目录不可写 |
+| 4 | `test_plugin_ui_adapt::test_analyze_plugins_runs` | `PermissionError: data/plugin_analysis.json` | 子目录不可写 |
+| 5 | `test_plugin_ui_adapt::test_bench_plugins_runs_with_warmup` | `PermissionError: data/plugin_bench.json` | 子目录不可写 |
+| 6 | `test_sandbox_p1_bridge::test_config_changed_roundtrip` | `hub.start()` 返回 `False` | 命名管道被沙箱禁用 |
+| 7 | `test_v221_zh_tw::test_coverage_check_zh_tw` | `PermissionError`（写 `docs/`） | 子目录不可写 |
+| 8 | `test_v226_first5_e2e::test_first_run_to_sample` | `PermissionError: data/samples/sample.py` | 子目录不可写（首启向导落盘示例） |
+| 9 | `test_v226_java_run_console::test_run_java_in_console` | `QProcess: CreateFile failed (拒绝访问)` | 子进程管道被沙箱禁用 |
+| 10 | `test_v226_run_console::test_run_console_input` | 同上，子进程退出码 1 | 子进程管道被沙箱禁用 |
+| 11 | `test_v226_wizard_apply::test_apply_selections_opens_sample` | `PermissionError: data/samples/sample.py` | 子目录不可写 |
+
+结论：**这 11 条均与被审代码无关**，是"沙箱只授予根目录写权限 + 禁止命名管道"两个环境约束的必然结果。它们既不能证明也不能证伪该套件在真机上的通过率；真实通过率需在正常用户会话中复跑。
+
+**补充（修复后复跑）**：加入本轮回归用例后再次全量运行，进程在约 **93%** 处以 `0xC0000005`（访问冲突）原生退出。按进度位置定位到 `test_v226_release_verify.py` / `test_v226_remote_panel_update.py` / `test_v226_remote_ui.py` 一带，但这三个文件**单独运行全部通过**。这与项目已记录的"原生 Qt 崩溃 flaky"一致（git log 多次以"隔离已知崩溃用例"放行），属于既有问题，不是本轮改动引入的回归。
+
+---
+
+## 3. P0：大文件保存静默截断（实测）
+
+**位置**：`core/editor_save.py:126-154`（写入顺序）＋ `core/content_provider_local.py:436-437`（写入校验）＋ `core/content_provider_local.py:781-825`（落盘）
+
+**机制**：`_sync_content_to_provider()` **先分块写入、后更新元数据**：
+
+```python
+# core/editor_save.py:143-153
+for bid in range(total_blocks):
+    ...
+    provider.write_block(bid, encoded[start:end])   # 先写
+# 更新提供者元数据
+if hasattr(provider, "_total_blocks"):
+    provider._total_blocks = total_blocks           # 后改
+```
+
+而 `write_block` 会拒绝越界块（返回 `False`，调用方**未检查返回值**）：
+
+```python
+# core/content_provider_local.py:436-437
+if block_id < 0 or block_id >= self._total_blocks:
+    return False
+```
+
+于是"文件从 2 块增长到 3 块"时，第 3 块被静默拒绝，随后 `_total_blocks` 却被改成 3。落盘时 `_save_as_full()` 用 `read_all()`（按**新**块数遍历，越界块读到空）拼出内容并 `os.replace` 原子覆盖原文件 → **文件被截断为旧块数**，函数返回成功。
+
+**实测复现**（真实类，无 GUI，见附录 A）：2 块（131072 B）文件增长到 3 块（196608 B）后保存——
+
+```
+write_block(2) -> False
+read_all() len = 131072 (expected 196608)
+file on disk    = 131072 (expected 196608)  -> TRUNCATED
+```
+
+同一实验改用 `core/document_core.py:711-718` 的**正确顺序**（先元数据后写块）则得到 196608 B、完全正确。
+
+**触发条件**：文件 **> 8 MiB**（`core/editor.py:242` 的 `_provider_sync_max_bytes`）时逐键同步被整体关闭（`core/editor_search.py:118-119` 直接 `return`），保存成为唯一同步点，于是**任何使块数增加的编辑**（每块 64 KiB）都会触发。256 KiB–8 MiB 的文件走"零延迟定时器"同步，命中窗口很小；小于 256 KiB 的文件因逐键同步已把 `_total_blocks` 推到新值，保存反而正确。
+
+**影响**：大文件（日志、生成的 CSV、长脚本）追加内容后保存 → 尾部内容永久丢失，无报错；随后 `save_file()` 还会 `delete_draft()`（`editor_save.py:90-94`）并广播 `notify_file_saved`，其它实例重载的也是截断后的文件。
+
+**为什么测试没抓到**：增长场景只通过 `Document.set_text()`（走已修的 `_replace_full_content`）覆盖（`tests/test_save_truncate.py:61-69`），而 `EditorProxy.save_file()` 这条真实保存路径没有对应回归用例。
+
+**修复**：`_sync_content_to_provider` 与 `document_core._replace_full_content` 合并为**单一实现**（两者是复制品，已发生漂移）；写块前先更新元数据；`write_block` 返回值必须检查，失败即抛错；落盘前断言 `len(read_all()) == new_size`。
+
+---
+
+## 4. P1 发现
+
+> **状态说明**：P1-1 ~ P1-9 **全部已在本轮修复**并加了回归用例，见**附录 D**；P2 各项仍未修。
+
+### P1-1 插件安装：注册表字段未校验 → 任意目录写入/删除
+
+**位置**：`ui/plugin_client.py:429-441`（`from_dict`）、`:1010`、`:1322-1325`
+
+```python
+for key, value in d.items():          # 注册表 JSON 直灌
+    if hasattr(info, key):
+        setattr(info, key, value)     # name / download_url / dependencies 全部可被远端指定
+```
+
+```python
+extract_to = os.path.join(target_dir, plugin_name)   # plugin_name 来自注册表
+if os.path.exists(extract_to):
+    shutil.rmtree(extract_to)                        # 先删
+os.makedirs(extract_to, exist_ok=True)
+for name in names:
+    if ".." in name or name.startswith("/"):         # 只检查 ZIP 成员名
+        continue
+    zf.extract(name, extract_to)                     # 目标目录本身未校验
+```
+
+`infrastructure/plugin_loader_common.py:294` 有 `^[a-zA-Z_][a-zA-Z0-9_]*$` 的名称校验，但那在**加载期**才执行，安装期完全不走它。
+
+**影响**：注册表条目 `name = "..\..\..\Users\<u>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\qc"` 可使安装过程删除并写入 `plugins/` 之外的任意可写目录（写入启动目录即持久化）。需要用户点击"安装"。
+
+**修复**：`name` 用同一正则白名单；`realpath(target).is_relative_to(realpath(plugins_dir))`；`rmtree` 前做同样的校验；逐成员解析后校验落点。
+
+### P1-2 插件依赖安装是未校验的 `pip` 通道 → 安装即执行
+
+**位置**：`ui/plugin_client.py:1204-1220`（数据源 `:429-441` 的 `dependencies`）
+
+```python
+cmd = [sys.executable, "-m", "pip", "install"]
+cmd.extend(dependencies)                     # 注册表原样提供
+subprocess.run(cmd, capture_output=True, ...)
+```
+
+`dependencies` 是注册表提供的字符串列表。虽然用了 argv（无 shell 注入），但 `pip` 本身接受 `--index-url http://evil/simple`、`--trusted-host`、以及直接 URL（`https://evil/pkg.tar.gz`，pip 会下载并执行其构建后端）——**注册表即可在"安装依赖"阶段执行任意代码**，且这条路径与插件包签名完全无关：签名只覆盖 ZIP，不覆盖依赖；低权限插件（`editor_read`，`_confirm_risk` 判为 low，**不弹任何确认**）也能带依赖。
+
+**影响**：一次"安装插件"点击 = 注册表可控的代码执行。与 P1-3 叠加后，无签名条目连哈希都不校验。
+
+**修复**：依赖改为"名称 + 版本区间"白名单（`[A-Za-z0-9_.-]+` + PEP 440），拒绝任何以 `-` 开头的选项与 URL；或在隔离虚拟环境中安装并显式提示将执行第三方构建脚本。
+
+### P1-3 无签名/无哈希的插件条目直接放行（fail-open）
+
+**位置**：`ui/plugin_client.py:982`、`:215-240`
+
+```python
+if info.file_hash or getattr(info, "signature", ""):   # 两者都没有 → 整段跳过
+    ok, msg = verify_plugin_signature(...)
+```
+
+`verify_plugin_signature` 在无 `signature` 时最终 `return (True, "ok")`；且哈希/签名本身也由**同一注册表通道**下发（自证），被控注册表可同时改包与哈希。UI 仅以"未签名"徽章/筛选项呈现，不阻断安装。
+
+**修复**：缺失哈希一律拒绝（fail-closed）；Ed25519 公钥内置（`resources/trusted_keys.json` 已有 `key_id` 机制），并对"未签名"给出显式阻断式确认。
+
+### P1-4 AI API Key 明文落盘，且"降级明文"警告没有接收方
+
+**位置**：`plugins/ai_assistant/ai_config_dialog.py:382-384`、`core/secure_storage.py:194-202`
+
+```python
+settings = QSettings("QingCao", "AI")
+settings.setValue("api_key", api_key)          # Windows 下即 HKCU 注册表明文
+```
+
+AI 配置对话框**完全绕过** `core/secure_storage.py`，无论 keyring 是否可用都写明文。同时 `SecureStorage` 在 keyring 不可用时降级明文：
+
+```python
+self._backend = StorageBackend.PLAINTEXT
+print(f"[SecureStorage] 降级到明文存储。{warning}")   # 打包 GUI 无控制台
+self.security_warning.emit(warning)                   # 全仓无任何 connect
+```
+
+`security_warning` 信号**没有任何订阅者**（全仓仅定义与 emit），因此降级事实对用户不可见。另注：全仓无 DPAPI（`CryptProtectData`）调用，安全存储完全依赖 `keyring`（已在 `requirements.txt`/lock 中，Windows 下走凭据管理器，这一点是可接受的）。
+
+**修复**：对话框改调 `SecureStorage.save()`；在 `is_secure == False` 时于设置界面显著提示；清理历史明文键。
+
+### P1-5 自定义注册表 Token 被发送给 4 个第三方域名
+
+**位置**：`ui/plugin_client.py:630`、`:657-667`、`:674-679`、`:137-144`
+
+```python
+urls = [self.registry_url] + FALLBACK_REGISTRY_URLS   # 用户 URL + 4 个回退
+...
+return {"Authorization": "Bearer %s" % token} if token else {}
+```
+
+回退列表包含 `cdn.jsdelivr.net`、`raw.githubusercontent.com`、`gitee.com`、`cdn.statically.io`。用户为**自建注册表**配置的 Bearer Token 会在主 URL 失败时被依次送往这 4 家不相关厂商（`fetch_ratings` 亦同）。
+
+**修复**：Token 仅对与 `registry_url` 同源（scheme+host）的地址发送；跨域回退不带鉴权头。
+
+### P1-6 权限确认按"插件名"永久缓存 → 插件更新可静默提权
+
+**位置**：`app/plugin_manager.py:251-259`、`:841-843`
+
+```python
+def is_permission_confirmed(self, name): return name in self.permission_confirmed
+def set_permission_confirmed(self, name, confirmed): ...
+...
+if self.config.is_permission_confirmed(name):
+    return True          # 直接放行，不再比对声明集合
+```
+
+确认状态是"插件名集合"，**不记录当初批准了哪些权限**，安装/更新路径也从不失效它。于是：用户批准过只含 `editor_read` 的插件 → 该插件在市场更新后声明 `process` + `filesystem` → 重启后**无需任何确认**即获得新权限（内置插件更是自动授权）。
+
+**修复**：持久化"名称 → 已确认权限集合"，声明集合扩张时对**新增危险权限**重新弹框。
+
+### P1-7 发布签名可静默缺席，且验签发生在发布之后
+
+**位置**：`tools/ci_publish_release.py:147-163`、`.github/workflows/release.yml:134-153`
+
+```python
+def sign_release_zip(zip_path):
+    key = os.environ.get("QINGCAO_PLUGIN_SIGN_KEY", "").strip()
+    if not key or not os.path.exists(zip_path):
+        return None                                   # 无密钥 → 静默跳过
+    try:
+        ...
+    except Exception as e:
+        print("[release] 安装包签名失败（跳过）:", e)   # 异常 → 静默跳过
+        return None
+```
+
+`needed_asset_names(version, signed=False)` 只在"已签名"时才要求 `.sig`（`:166-173`），失败即降级为"未签名发布"。更关键的是流水线顺序：`Release (Python)`（`:134-146`）先发布，`Verify release assets`（`:148-153`）后验签——验签失败只能让工作流变红，**资产已上线**。
+
+而签名所依赖的 `cryptography` **不在 `requirements.txt`**（仅在 `requirements-linux-ci.txt`），`release.yml:46` 安装的是 `requirements.txt`：
+
+```powershell
+python -m pip install -r requirements.txt pyinstaller
+```
+
+自托管 runner 上 `sign_bytes` 的 import 大概率失败，正好被上面的 `except` 吞掉 → 签名"看起来配了、其实没签"。
+
+**修复**：签名失败一律硬失败；`cryptography` 进固定依赖；验签前置到发布前；`.sig` 恒为必需资产。
+
+### P1-8 CI 安全门禁全部非阻断
+
+**位置**：`.github/workflows/security.yml:34-48`
+
+```yaml
+- name: Audit source requirements
+  continue-on-error: true
+  run: |
+    python -m pip_audit -r requirements.txt ... || true
+```
+
+三步 pip-audit 同时具备 `continue-on-error: true` **和** `|| true`，永远为绿；`release.yml` 不依赖该工作流。`docs/security_audit_v2.26.42.md` 中"无已知漏洞"是一次性人工结论，不是持续保证。
+
+**修复**：对固定 lock 执行 `pip-audit`，非零即失败；tag 发布前等待 security 工作流。
+
+### P1-9 Authenticode 条件恒不成立（证书到位也不会签）
+
+**位置**：`.github/workflows/release.yml:85-95`
+
+```yaml
+- name: Authenticode Sign (optional)
+  if: ${{ env.SIGNING_CERT_BASE64 != '' }}
+  env:
+    SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
+```
+
+`if` 引用的是**该 step 自身** `env` 块中定义的变量；GitHub Actions 在求值 `if` 时该 step 的 `env` 尚未注入，且 `secrets` 不允许直接用于 `if`。因此条件恒为 false（与 `docs/authenticode_setup_steps.md` 的"配置后自动签名"承诺不符；`docs/authenticode_checklist.md` 又写"不再申请证书"，两份文档互斥）。
+
+**修复**：改用 job 级 `env` 或仓库 `vars`（`if: vars.CERT_READY == '1'`）。
+
+---
+
+## 5. P2 发现（按主题分组）
+
+> **状态说明**：全部 P0/P1/P2 均已修复或落地（3-5 已按"默认关闭"处理，见附录 M）；**5-6 的根目录杂物物理删除需在正常会话执行**（工具与 gitignore 已就位）。
+
+> 以下均为**读码**结论；标注"静态"者为运行时推断。
+
+### 5.1 信任边界与隐私
+
+| # | 问题 | 位置 | 说明 |
+|---|---|---|---|
+| 2-1 | PluginManager 失败时回退到"无确认"路径，把声明权限全量授予，只有 `print` 提示（GUI 无控制台） | `ui/mixins/plugins_ui_mixin.py:149-174` | 触发概率低，但一旦触发即绕过全部权限确认 |
+| 2-2 | 启动默认发起更新检查（`api.github.com`），与"不强制联网"表述不一致 | `app/main_run.py:520-543`；`core/updater.py:19` | 无用户数据外发，仅隐私透明度问题；建议首启询问 |
+| 2-3 | "一键提 Issue"把堆栈 + 绝对路径 + 打开文件列表 + 插件列表拼进 URL | `core/crash_reporter.py:82,149,223` | 用户点击才外发，但未脱敏；建议先预览 |
+| 2-4 | 本地单实例 IPC 无对端校验（同用户任意进程可连） | `infrastructure/instance_broadcast.py:68,266-306` | 能力限于"触发重载/重读配置/抢焦点"，不能开任意文件或执行命令 |
+| 2-5 | mmap journal 恢复只用 `basename` 拼仓库根，丢失原目录 → 可能覆盖仓库内同名文件或恢复失败 | `core/mmap_save.py:267-288`；`app/main_run.py:230-232` | 受 `mmap_incremental_save`（默认关）+ >10 MB + 崩溃三重门控 |
+| 2-6 | 工作区 `.qingcao/tasks.json` 的命令无"信任此工作区"门控，点运行即执行任意 argv | `core/project_tasks.py:57,127-128` | 属设计功能，缺工作区信任提示；建议首次运行展示完整命令行 |
+| 2-7 | 注册表 TLS 校验可被用户/环境变量关闭 | `ui/plugin_client.py:527-536` | 对一个会下发代码的通道，此类开关风险偏高 |
+| 2-8 | 全局猴子补丁 `subprocess.Popen` 默认加 `CREATE_NO_WINDOW` | `core/subprocess_utils.py:17-31` | 影响所有子进程，可能让需要控制台的子进程行为异常 |
+
+### 5.2 数据完整性（除 P0 外）
+
+| # | 问题 | 位置 | 说明 |
+|---|---|---|---|
+| 3-1 | 编码探测失败 + `errors='replace'`，保存把 `U+FFFD` 写成 `?`，原字节不可逆 | `core/content_provider_base.py:396-400,425-428`；`content_provider_local.py:166-181` | `would_lose_text()` 存在但保存路径零调用 |
+| 3-2 | 保存前不比对 `mtime`/哈希，外部修改被整文件覆盖，无冲突提示 | `content_provider_local.py:781-825`；`editor_save.py:69-72` | `check_external_change()` 只被 watcher 用作提示 |
+| 3-3 | 所有未命名文档共用 `untitled_0.draft`，且未命名草稿永不删除 | `core/document_core.py:1160-1165,1189-1191` | `_untitled_index` 全仓从未赋值；多标签崩溃只留最后一个 |
+| 3-4 | >8 MiB 文件草稿写的是 provider 旧文本（非屏幕内容） | `document_core.py:1175`；`editor_search.py:118-119` | 恢复出"上次保存的内容"，易误判为找回 |
+| 3-5 | 默认开启"裁剪行尾空白 + 补末尾换行"，普通保存即改写字节 | `app/preferences.py:141-142`；`editor_save.py:38-66` | 行尾双空格（Markdown 硬换行）被删；无换行文件被判 CRLF 后追加 `\r\n` |
+| 3-6 | 保存时 `setText` 未置 `_restoring`，被记成一次编辑 → 撤销栈位置错位 | `editor_save.py:64-66`；`editor_events.py:69` | 保存后 Ctrl+Z 可能得到错乱文本 |
+| 3-7 | 外部重载按 64 KiB 块独立 `decode`，非 UTF-8 多字节编码跨块损坏 | `app/tabs_watch.py:175-178` | `_needs_boundary_alignment()` 只覆盖 `utf-8*` |
+
+### 5.3 并发与 Qt 生命周期（均为读码；崩溃概率为静态推断）
+
+| # | 问题 | 位置 | 说明 |
+|---|---|---|---|
+| 4-1 | 隔离插件在 GUI 线程同步等待子进程 RPC（默认 15 s），远程面板每秒刷新也走同一阻塞调用 | `ui/isolated_plugins.py:187-196,539-578`；`core/plugin_supervisor.py:106-121` | 子进程卡住即"未响应" |
+| 4-2 | 子进程 reader 线程直接调用 `tabs.currentWidget()` 等 QWidget API | `ui/isolated_plugins.py:81-104`；`core/plugin_host.py:128` | Qt 控件非线程安全，属 0xC0000005 同类隐患 |
+| 4-3 | 监督者 `stop()` 只 `join(1s)`，reader 可能存活并继续分发 | `core/plugin_supervisor.py:79-101,152-172` | 退出时每插件阻塞 2+1 s；未发现 self-join 死锁 |
+| 4-4 | LSP 启停 `waitForStarted(5000)` / `waitForFinished(3000)` 在 GUI 线程；`_restart_count` 恢复后不清零 | `core/lsp_client.py:200,225-257,1186-1198` | 启动慢则冻 5 s；崩溃 3 次后本会话 LSP 永久失效 |
+| 4-5 | 模态框仍在 `QFileSystemWatcher` / `QLocalSocket` 回调栈内弹出 | `app/tabs_watch.py:117`；`ui/mixins/window_remote_mixin.py:297-378` | 与其"已移出回调"的注释不符；嵌套事件循环风险 |
+| 4-6 | `FileSearcher.cancel()` 只置位不 join，状态在 worker 的 finally 才清 | `core/search_engine.py:774-896` | 取消后立刻再搜会报"搜索进行中" |
+| 4-7 | 插件卸载/热重载后 `sys.modules` 清了但 `spec.instance/module/api` 未清；命令未注销 | `infrastructure/plugin_loader.py:717-835`；`app/actions.py:213,232` | 旧实例被绑定方法保活；禁用后命令面板仍可执行 |
+| 4-8 | `SessionSaveWorker` 名为异步实为 GUI 线程定时器回调 | `app/session_worker.py:22-31` | 大会话自动保存仍阻塞 UI |
+
+### 5.4 发布、构建与工程质量
+
+| # | 问题 | 位置 | 说明 |
+|---|---|---|---|
+| 5-1 | `installer_version.iss` 停在 **2.26.38**（VERSION 为 2.26.43），被 `installer.iss` 优先 `#include` | `installer_version.iss:2`；`installer.iss:8-12`；`build_installer.py:104` | 生成失败仅 `[WARN]`；`dist/` 里实际就是 `v2.26.38`；`release_verify.py` 期望 2.26.43 → 资产校验必失败 |
+| 5-2 | PyInstaller spec 硬编码 `D:\QingCaoEditor\...` 绝对路径；该文件被 `.gitignore` 忽略（`*.spec`），属构建机本地产物，因此影响是**构建不可复现/无法携带**，不是仓库泄漏 | `QingCaoEditor.spec:14,18-22`（生成源 `build.py::generate_spec`） | 生成器已改为 `SPECPATH` + 相对名，产物可迁移（见附录 E） |
+| 5-3 | 发行包混入 291 份内部文档（含安全审计、密钥轮换、崩溃取证、路线图）+ `session.json` + `data/` | `QingCaoEditor.spec:21`；`_internal/docs` 实测 291 | 信息暴露 + 体积；生产代码并不读 `docs/`（仅 1 处注释、1 处模板字符串） |
+| 5-4 | 依赖为 `>=`/`<` 范围；`requirements-lock.txt` 无 hash、无传递依赖；CI 装 `requirements.txt` 而非 lock | `requirements.txt`；`release.yml:46` | 构建随上游漂移 |
+| 5-5 | `git switch` 不在 `ALLOWED_SUBCOMMANDS` → `switch_branch()` 恒失败 | `core/git_client.py:8-23,40-41,151-159` | 用户侧"切换分支"功能不可用；属确定性功能缺陷 |
+| 5-6 | 仓库卫生：根目录残留 `findstr`、`msg.txt`（乱码）、`Hello.java`、`test.py`、`crash.log`、`.coverage`、`session.json`、`.dsh_write_probe.tmp`；`backup/`、`_archive/`、`build/`、`dist/` 混在仓库 | 仓库根 | 增加误打包与误提交风险 |
+| 5-7 | `run_python` docstring 仍写"在当前进程执行"，实现已改为子进程 | `app/plugin_api_data.py:295-307`；`core/python_exec.py:17-45` | 文档滞后，易误判风险 |
+| 5-8 | 文档称"沙箱原型已移除、插件一律同进程"，但代码存在 `sandbox: true` 子进程加载路径 | `README.md:56-58`；`app/plugin_manager.py:684,705`；`ui/isolated_plugins.py` | 文档与实现漂移，评审者会得到错误模型 |
+
+---
+
+## 6. 确认做得好的部分（同样重要）
+
+审计不是只挑毛病，下列设计明显优于同类项目：
+
+1. **全量保存是原子的**：同目录 `mkstemp` → 写 → `fsync` → `os.replace`，失败清理临时文件、原文件不动，并对 Windows 共享冲突做 10 次退避重试（`content_provider_local.py:781-832`）。P0-1 的问题在"写什么"，不在"怎么写"。
+2. **崩溃恢复链路真实存在且接线**：60 秒草稿 + `session_restore` + 草稿原子写；`main.py` 注释里还记录了"只写不读"这类历史上真被漏掉的接线错误并已修。
+3. **插件权限确有 API 级门控**，且修复过"插件自我提权"与"启动路径绕过确认"两个真实缺陷（`app/plugin_api.py:172-200`、`app/plugin_manager.py:824-897`）。
+4. **无命令注入面**：`git` 全程 argv + 子命令白名单；`python_exec` 用 argv；`shell=True` 仅出现在插件 API 的 `run_command`（按信任模型属设计）。
+5. **无危险反序列化**：全仓无 `pickle`/`marshal`/`yaml.load` 可达路径；`eval` 已替换为 AST 受限求值（`core/safe_expr.py`）。
+6. **TLS 默认开启**：全部网络调用默认校验证书，未发现 `verify=False` / `CERT_NONE` / 关闭 hostname 校验。
+7. **默认不外发遥测**：`core/telemetry.py:28-30` 默认关闭，`feature_usage` 仅本地落盘；崩溃日志本地留存、由用户决定是否导出。
+8. **工程细节**：ruff 全绿；`version.py` 单一版本源；大量针对历史缺陷的回归用例（`tests/test_audit_*`、`test_wiring_audit.py`）；对"声明-实现"漂移有自省式注释与工具（`tools/audit_wiring.py`）。
+
+---
+
+## 7. 修复优先级建议
+
+**立即（发布阻断级）**
+
+1. P0-1：合并两套 provider 同步实现，元数据先于写块，检查返回值，落盘前校验长度。**先补一条 `EditorProxy.save_file()` 增长跨块的回归用例**（当前缺口正是它）。
+2. P1-1/P1-2/P1-3：注册表字段白名单 + `realpath` 越界校验；依赖 install 参数白名单；无哈希/签名一律拒绝。
+3. P1-4：AI 配置走 `SecureStorage`；`is_secure == False` 时界面显著提示。
+4. P1-7/P1-9：签名与验签失败硬失败、前置到发布前；`cryptography` 进入固定依赖；修正 Authenticode 的 `if` 条件。
+5. 5-1：删除受版本管理的 `installer_version.iss`，生成失败即中止，`check_version` 覆盖它。
+
+**本版本内（高收益）**
+
+6. P1-5（Token 同源限制）、P1-6（权限集合指纹）、P1-8（pip-audit 阻断）。
+7. 3-2（保存前冲突检测）、3-1（严格解码校验）、3-3（草稿唯一命名）：三者直接对应用户可感知的数据事故。
+8. 4-1/4-2：隔离插件 RPC 改异步、reader 线程不得触碰 QWidget——这是该项目长期"原生崩溃"的同类根因。
+9. 5-5（`git switch` 白名单）、5-3（打包白名单化）、5-2（spec 路径改为相对）。
+
+**计划内（加固）**
+
+10. 其余 P2：5.1 隐私与 IPC、3.4–3.7 保存细节、4.3–4.8 生命周期、5.4/5.6–5.8 工程卫生。
+
+---
+
+## 8. 审计局限
+
+- **测试结论的边界**：全量用例已跑完（见 §2.1），但 11 个失败全部由沙箱环境约束（命名管道、子目录写权限）造成，因此**没有获得任何"产品侧失败"信号**，本文也不据此给出覆盖率或"全绿"结论；建议在 CI 或真机复跑，并给 `test_instance_broadcast` 一类 IPC 用例标注环境依赖。
+- **并发条目为静态推断**：4-x 各条均有明确调用链，但崩溃概率依赖真实时序，未做压力复现。
+- **未做**：模糊测试、二进制/安装包逆向、真实网络抓包、多机协作场景、性能基准复测。
+- **未验证**：打包后的 `keyring` 后端是否在目标机可用（源码环境未安装该包，无法代表发行包行为）。
+- 每条结论的证据形态已分级标注；**P0-1 与 P1-1 至 P1-9 均经主审逐条复核**，P2 中并发类为静态推断。
+
+---
+
+## 附录 A：P0-1 最小复现脚本
+
+```python
+import os, sys, tempfile
+sys.path.insert(0, r"D:\QingCaoEditor")
+from core.content_provider_local import LocalFileProvider
+
+BS = 65536
+
+def run(broken_order: bool):
+    d = tempfile.mkdtemp(prefix="qc_repro_")
+    p = os.path.join(d, "big.log")
+    open(p, "wb").write(b"a" * (2 * BS))          # 磁盘上 2 块
+    prov = LocalFileProvider(block_size=BS); prov.open(p)
+
+    text = "a" * (2 * BS) + "b" * BS               # 增长到 3 块
+    encoded = prov.encode(text)
+    new_size, total = len(encoded), 3
+    prov.clear_dirty()
+
+    if broken_order:                               # core/editor_save.py 的顺序
+        for bid in range(total):
+            print("write_block(%d) ->" % bid, prov.write_block(bid, encoded[bid*BS:(bid+1)*BS]))
+        prov._total_blocks, prov._size = total, new_size
+    else:                                          # core/document_core.py 的顺序
+        prov._total_blocks, prov._size = total, new_size
+        for bid in range(total):
+            print("write_block(%d) ->" % bid, prov.write_block(bid, encoded[bid*BS:(bid+1)*BS]))
+
+    print("read_all len =", len(prov.read_all()), "expected", new_size)
+    prov.save()
+    print("on disk      =", os.path.getsize(p), "expected", new_size)
+    prov.close(); os.unlink(p)
+
+run(True)    # -> 131072 / 期望 196608：TRUNCATED
+run(False)   # -> 196608：ok
+```
+
+## 附录 B：关键证据索引
+
+| 主题 | 位置 |
+|---|---|
+| P0 写入顺序 / 校验 | `core/editor_save.py:126-154`；`core/content_provider_local.py:436-437`；`core/content_provider_local.py:781-825` |
+| P0 正确对照实现 | `core/document_core.py:704-729` |
+| P0 触发阈值 | `core/editor.py:237-244`；`core/editor_search.py:110-148`；`core/editor_common.py:110` |
+| 插件安装 | `ui/plugin_client.py:429-441, 948-1035, 1204-1220, 1266-1339` |
+| 签名 | `ui/plugin_client.py:215-240`；`core/plugin_signature.py`；`core/plugin_trust.py` |
+| 权限确认 | `app/plugin_manager.py:251-259, 824-897`；`app/plugin_api.py:153-200` |
+| 凭据 | `plugins/ai_assistant/ai_config_dialog.py:374-397`；`core/secure_storage.py:180-263` |
+| 注册表 Token / TLS | `ui/plugin_client.py:132-144, 517-536, 630, 657-692` |
+| 发布 | `tools/ci_publish_release.py:147-173`；`.github/workflows/release.yml:46,85-105,129-153`；`.github/workflows/security.yml:34-48` |
+| 打包 | `QingCaoEditor.spec:17-22`；`build.py:130-160`；`installer_version.iss:2` |
+| Git | `core/git_client.py:8-23, 38-63, 151-159` |
+| mmap 恢复 | `core/mmap_save.py:31-44, 97-112, 260-299`；`app/main_run.py:228-232` |
+
+---
+
+## 附录 C：P0-1 的修复与回归验证（本轮已实施）
+
+审计报告之外，本轮已在工作区落地 P0-1 的修复与缺失的回归用例（**未提交**，详见文末说明）。
+
+**改动 1 — `core/editor_save.py::_sync_content_to_provider`**
+
+- 元数据（`_total_blocks` / `_size`）更新**提前到写块之前**，与 `document_core._replace_full_content` 的 A5 修复保持一致；
+- 检查每个 `write_block()` 的返回值，收集被拒绝的块并打印；
+- 失败时清空 `_last_synced_text`（强制下次重同步）并返回 `False`；函数签名改为返回 `bool`。
+
+**改动 2 — `core/editor_save.py::save_file`**
+
+```python
+# 更新提供者内容（失败则拒绝写盘，避免把截断内容覆盖原文件）
+if not self._sync_content_to_provider(text):
+    print("[EditorProxy] 保存中止：同步到 provider 失败，未写盘")
+    return False
+```
+
+即：同步失败时**拒绝写盘**，而不是继续把可能截断的内容原子覆盖原文件。
+
+**改动 3 — 新增回归用例** `tests/test_save_truncate.py::TestSaveGrowthAcrossBlocks`
+
+用真实 `EditorProxy` + `LocalFileProvider`，把 `_provider_sync_max_bytes` 置 0 等价模拟 ">8 MiB 文件逐键同步关闭"，断言保存后文件字节数与内容完全正确。
+
+**验证结果**
+
+| 验证 | 结果 |
+|---|---|
+| 新用例（修复后） | `1 passed` |
+| 旧实现（运行时 monkeypatch 回放） | `save_file()` 返回 `True`，文件 **131072 / 196608** 字节 → 用例会失败 |
+| 关联套件 `test_save_truncate` / `test_audit_interaction_state` / `test_wiring_audit` | **全部通过**（观测到 2 个 skip，无失败；pytest 汇总行在本机被抑制，未打印精确计数） |
+| 关联套件 `test_content_provider_mmap` / `test_document` / `test_v219_mmap_save` / `test_v223_editor_split` | **全部通过**（无失败标记） |
+
+> 说明：本机沙箱禁止对 `.git` 写入（`Unable to create '.git/index.lock': Permission denied`），因此改动无法提交，需在你的正常会话中 `git diff` 复核后自行提交。
+
+---
+
+## 附录 D：P1 修复（本轮已实施）
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| P1-1 | 插件名白名单、目标路径 `realpath` 越界校验、ZIP 成员名整体过滤、顶层目录名校验 | `ui/plugin_client.py`（`is_safe_plugin_name` / `is_within` / `unsafe_zip_member`，`install_plugin`、`_extract_plugin`） | 6 个用例：非法名、`../` 压缩包、正常包安装、helper 白名单 |
+| P1-2 | 依赖声明白名单，拒绝 `--` 开头的 pip 选项、直接 URL、本地路径 | `ui/plugin_client.py::_install_dependencies` | 2 个用例（拒绝与放行两个方向） |
+| P1-3 | 无哈希/签名不再静默安装：客户端默认拒绝，UI 显式确认后才以 `allow_unverified=True` 放行 | `ui/plugin_client.py::install_plugin` / `update_plugin`；`ui/plugin_store.py::_on_install` / `_on_update` | 3 个用例（默认拒绝、显式放行、更新同策略） |
+| P1-4 | AI Key 改存系统密钥环；无安全后端时**弹窗告知**后才降级明文，并清理历史明文键 | `plugins/ai_assistant/ai_config_dialog.py::persist_api_key` / `_load_settings` / `_on_save` | 2 个用例（密钥环路径、降级返回 False） |
+| P1-5 | Bearer Token 只发给与 `registry_url` **同源**的地址，跨域回退不再携带凭据 | `ui/plugin_client.py::_registry_headers`（及 5 处调用点） | 1 个用例：同源有 Token、3 个 CDN 域为空 |
+| P1-6 | 权限确认改为按**权限集合指纹**比对：集合扩张（如更新后新增 `process`）即重新确认；旧配置首次检查补记指纹，升级不掉授权 | `app/plugin_manager.py::PluginConfig`（`_permission_fingerprint`/`is_permission_confirmed`/`set_permission_confirmed`/`save`） | 2 个用例：集合扩张失效、写入/撤销指纹 |
+| P1-7 | 签名失败不再被 `except` 吞掉；发布前用 `trusted_keys.json` 自检验签；CI 以 `QINGCAO_REQUIRE_SIGNING=1` 强制；`cryptography` 进核心依赖 | `tools/ci_publish_release.py::sign_release_zip`；`requirements.txt`；`.github/workflows/release.yml` | 4 个用例（正常签名+信任清单、坏密钥中止、缺密钥强制中止、未强制时可选） |
+| P1-8 | 锁文件依赖的 `pip-audit` 改为**阻断**（去掉 `continue-on-error` 与 `\|\| true`）；源约束与 Linux CI 清单保留非阻断 | `.github/workflows/security.yml` | YAML 校验通过；需 CI 实跑确认 |
+| P1-9 | Authenticode 的 `if` 改读 **job 级** env（step 自身 env 在 `if` 求值时不可见，原条件恒假） | `.github/workflows/release.yml` | 需在 CI 实际验证（本地无法执行 workflow） |
+
+### D.1 顺带修复（本轮审计中新发现）
+
+| 问题 | 位置 | 说明 |
+|---|---|---|
+| 安装/更新的**兼容性门控整段写在 docstring 里**，从未执行 | `ui/plugin_store.py::_on_install` / `_on_update` | 已移出 docstring 恢复执行；新增用例断言"不兼容时弹警告" |
+| **"单顶层目录名 ≠ 插件名"的安装分支在 Windows 必失败**：`os.unlink(tmp_path)` 在 `with zipfile.ZipFile(...)` 内调用 → `WinError 32`，被 except 吞成"解压失败" | `ui/plugin_client.py::_extract_plugin` | 删除提前 unlink（`finally` 已负责清理）；新增用例覆盖该分支 |
+| `update_plugin` 回滚路径 `NameError`：`backup_dir` 只在 `if` 内赋值 | `ui/plugin_client.py::update_plugin` | 初始化为 `""` |
+
+### D.2 行为变更（需维护者确认）
+
+1. **未签名插件现在需要用户明确确认**（默认拒绝）。若线上注册表普遍不带 `file_hash`/`signature`，用户会多看到一次确认框；建议尽快让注册表下发 SHA256。
+2. **CI 发布改为强制签名**（`QINGCAO_REQUIRE_SIGNING=1`）。若自托管 runner 尚未配置 `QINGCAO_PLUGIN_SIGN_KEY`，下次打 tag 会**直接失败**——这是期望行为，但请先确认 secret 已配置。
+3. **兼容性门控开始真正生效**：`min_app_version` 高于当前版本的插件会被拒绝安装（此前该检查是死代码）。
+
+---
+
+## 附录 E：P2 修复（本轮已实施）
+
+### E.1 数据完整性
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 3-2 | 保存前检查磁盘是否被外部修改；冲突时弹窗「覆盖保存 / 重新加载 / 取消」，`保存全部` 先统一询问一次；`save_file(force=...)` 在未确认时**拒绝写盘**；关闭标签时若被阻止会说明原因 | `core/editor_save.py`（`has_external_change` / `save_file`）；`ui/mixins/file_ops_mixin.py`（`_save_file` / `_save_all` / `_ask_save_conflict`）；`app/tabs_lifecycle.py` | 1 用例：外部改写后 `save_file()` 返回 False 且磁盘不变，`force=True` 才覆盖 |
+| 3-1 | 新增 `encode_strict()` / `can_encode()`；打开时记录 `_lossy_decode`（含多字节截断的误判规避）；保存前拦截「编码无法表示新字符」与「解码本来就有损」两种情况，需 `allow_lossy_encoding=True` 才按替换字符写 | `core/content_provider_base.py`；`core/content_provider_local.py`；`core/editor_save.py`；`ui/mixins/file_ops_mixin.py` | 2 用例：有损解码阻止保存、编码不可表示能被检出 |
+
+### E.2 并发
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 4-2 | `get_current_filepath()` 改为读 GUI 线程维护的缓存，子进程 reader 线程不再调用 `tabs.currentWidget()` 等 QWidget API | `ui/isolated_plugins.py`（`_cache_text` / `_refresh_filepath` / `get_current_filepath`） | 1 用例：worker 线程调用时断言未访问 QWidget |
+| 4-1 | 菜单回调在 GUI 线程提交到后台线程执行（其返回值本就无人使用），不再冻结最长 15 s；面板刷新保留同步调用但把超时收紧到 2 s | `ui/isolated_plugins.py`；`core/plugin_supervisor.py`（`invoke_callback(timeout=...)`） | 1 用例：注入 0.3 s 的慢回调，断言 `invoke()` 在 0.1 s 内返回 |
+
+> **审计修正**：原报告 §5.3 把 4-1 的面板刷新分支写成"死代码"。实际上 `WindowHostAPI.invoke_callback` 是运行时动态赋值的（`IsolatedPluginHost.__init__` 里 `api.invoke_callback = self.invoke`），该分支**会执行**，确实是 GUI 线程的同步等待点。本轮已把其超时从 15 s 收紧到 2 s。修复过程中我曾把整个刷新路径改成后台线程，导致跨线程触碰 Qt 对象、测试原生崩溃，已回退——**等待动作可以移出 GUI 线程，但结果的 UI 更新必须留在 GUI 线程**。
+
+### E.3 打包
+
+| 编号 | 修复内容 | 位置 |
+|---|---|---|
+| 5-1 | `installer_version.iss` 由 2.26.38 更正为 2.26.43；`build_installer.py` 生成失败即中止（原来只 `[WARN]` 且忽略返回值）；`tools/check_version.py` 新增对该文件的校验 | `installer_version.iss`；`build_installer.py`；`tools/check_version.py` |
+| 5-2 | 生成的 spec 不再写入开发机绝对路径：`ROOT` 由 `SPECPATH` 推导，仓库数据目录用相对名，winpty 资产改由 PyInstaller `collect_all` 在构建机收集。`QingCaoEditor.spec` 本身被 `.gitignore` 忽略（本地产物），修复落在生成器上，并已用本机产物验证 | `build.py::generate_spec`；`QingCaoEditor.spec`（未跟踪） |
+| 5-3 | 发行包不再打包 `docs/`（291 份内部文档）；`DATA_DIRS` 移除 `docs`，并在代码里注明原因 | `build.py::DATA_DIRS` |
+
+### E.4 行为变更（需维护者确认）
+
+1. **保存冲突不再静默覆盖**：磁盘文件被外部修改时默认拒绝保存，需在弹窗里选择「覆盖/重新加载/取消」。
+2. **编码不可表示时不保存**：默认阻止并提示，确认后才按 `?` 写出；建议引导用户另存为 UTF-8。
+3. **发行包不再包含 `docs/`**：若还有内置帮助入口依赖该目录，需要把面向用户的那几篇单独加回白名单。
+4. **spec 依赖 `SPECPATH`**：`python build.py` 与 `pyinstaller QingCaoEditor.spec` 均可；在仓库根执行时 `SPECPATH` 由 PyInstaller 提供。
+
+### E.5 验证
+
+| 项目 | 结果 |
+|---|---|
+| `tools/check_version.py` | 全部一致（含新增的 `installer_version.iss` 校验） |
+| 回归批次 | `test_version` / `test_wiring_audit` / `test_path_independence` / `test_save_truncate` / `test_document` / `test_content_provider_mmap` / `test_v225_isolated_ui` / `test_v226_isolated_e2e`：**全部通过**（1 skipped） |
+| spec | 重新生成后与仓库内 spec 的关键行一致，`compile()` 通过；残存的 `D:\QingCaoEditor` 引用为 0 |
+| 隔离插件 | `test_v225_isolated_ui` 7 passed、`test_v226_isolated_e2e` 3 passed 1 skipped、`test_plugin_sandbox_rpc` 4 passed |
+
+---
+
+## 附录 F：第二批 P2 修复（草稿 / 编码 / 行尾 / Git）
+
+### F.1 数据安全
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 3-3 | 未命名草稿改为**按实例唯一命名**（`pid_序号`），多个未命名标签不再互相覆盖；`draft_path()` 对未命名文档也返回路径，`delete_draft()` 同时清理"本次实际写出的草稿"（另存为后旧草稿不会残留）；从旧草稿恢复的文档**接管源草稿**，等自己的新草稿落盘成功后再删源文件，避免每次启动重复恢复 | `core/document_core.py`；`app/session_restore.py` | 4 用例：路径唯一、写/删未命名草稿、接管后删源、屏幕文本优先 |
+| 3-4 | 新增 `Document.set_draft_text_getter()`；`EditorProxy` 注入取屏幕文本的 getter，`_save_draft` 优先用它 —— 大文件编辑期间 provider 是旧快照，不再把旧内容写成"恢复草稿" | `core/document_core.py`；`core/editor.py`；`core/editor_save.py` | 1 用例：注入 `screen-new` 后草稿内容为 `screen-new` |
+| 3-7 | 外部变更重载改用**增量解码**（`iter_decoded_chunks`，跨块保留不完整字节序列），不再逐块 `decode()`；只对 UTF-8 做字符对齐的限制不再影响 GBK/UTF-16/Big5 | `app/tabs_watch.py` | 1 用例：把 GBK 字符劈在两块之间，增量解码仍无损 |
+| 3-5b | `_detect_eol()` 在样本完全无换行时返回 LF（原来判成 CRLF），避免"补末尾换行"给单行文件追加 `\r\n` | `core/content_provider_local.py` | 1 用例：单行文件 `eol == "\n"` |
+
+### F.2 功能缺陷
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 5-5 | `switch` 加入 `ALLOWED_SUBCOMMANDS` —— 原先 `switch_branch()` 调用 `git switch` 却被白名单拒绝，切换/新建分支**恒失败** | `core/git_client.py` | 1 用例：断言命令为 `git switch -c feature/x` 且返回成功 |
+| 5-7 | `run_python` docstring 从"在当前进程执行"更正为"独立子进程执行" | `app/plugin_api_data.py` | 文档 |
+
+### F.3 验证
+
+| 项目 | 结果 |
+|---|---|
+| `ruff check`（改动文件） | 通过 |
+| `test_document` + `test_v226_git_hunks` | 61 passed |
+| 回归批次（document / git / save_truncate / audit_interaction_state / audit_interaction_file_io / isolated） | **全部通过**（2 skipped） |
+
+---
+
+## 附录 G：第三批 P2 修复（journal / LSP / 搜索）
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 2-5 | journal 改为 `QCJ2` 格式，**头部记录原文件绝对路径**，恢复时写回原路径；文件名额外带路径哈希，避免不同目录同名文件互相覆盖。旧格式（无路径）不再猜测到仓库根目录（那会覆盖 `main.py` 一类同名文件），改为跳过并保留 journal | `core/mmap_save.py` | 2 用例：恢复写回原路径且不在 `ROOT` 造同名文件；旧格式跳过且不删除 |
+| 4-4 | LSP 进入 `RUNNING` 时把 `_restart_count` 清零（原先只在 `restart()` 自增，一次偶发崩溃耗尽 3 次额度后本会话 LSP 永久失效） | `core/lsp_client.py::_set_state` | 1 用例：置 3 后转 RUNNING 归零 |
+| 4-6 | `cancel()` 置位后 `join(timeout=2)` 等 worker 退出并复位 `_searching`，取消后可立即再搜（原先会得到"搜索正在进行中"） | `core/search_engine.py::FileSearcher.cancel` | 1 用例：慢 worker 下 `cancel()` 在 1.5 s 内返回且状态复位 |
+
+**验证**：`ruff` 通过；`test_v219_mmap_save` + `test_lsp_wiring` + `test_search` 全部通过。
+
+---
+
+## 附录 H：第四批 P2 修复（撤销栈 / 插件卸载 / 崩溃报告）
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 3-6 | 保存时的程序性 `setText` 用 `_restoring` 抑制 SCN_MODIFIED；若内容因裁剪行尾空白/补末尾换行而变化，则清空自研撤销栈与 Scintilla 撤销缓冲（与"重载"一致），避免保存后的 Ctrl+Z 写出错乱文本 | `core/editor_save.py` | 1 用例：保存裁剪后文本正确且 `can_undo()` 为 False |
+| 4-7 | 插件命令登记到 `_registered_command_ids`；`cleanup()` 先 `act_mgr.unregister()` 再删除 QAction（原先把已销毁的 QAction 留在命令面板里）；`unload_plugin` 清空 `spec.instance/module/api`，断开旧实例引用；`reload_plugin` 失败时把旧 spec 标为 ERROR，而不是留在 UNLOADED 让界面显示"存在但永不工作" | `app/plugin_api.py`；`app/plugin_api_events.py`；`infrastructure/plugin_loader.py` | 1 用例：`cleanup()` 后命令面板不再有 `plugin.demo.hello` |
+| 2-3 | 新增 `sanitize_paths()`：崩溃报告"一键提 Issue"把堆栈与打开文件列表中的绝对路径替换为 `…/<文件名>`；本地 JSON 仍保留完整路径 | `core/crash_reporter.py` | 1 用例：外发 URL 不含用户名，仍保留文件名 |
+
+**验证**：`ruff` 通过；回归批次（save / 插件命令 / 崩溃报告 / 插件权限 / 插件交互 / 撤销 ×3 / wiring / document，约 170 个用例）全部通过。
+
+---
+
+## 附录 I：第五批 P2 修复（权限回退 / 监督者停止 / 模态回调）
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 2-1 | 回退加载路径不再"声明即授权"：新增 `withhold_dangerous_permissions()`，只放行非危险权限，`process/terminal/debugger/network` 一律扣留；加载后用**弹窗**列出被扣留的插件与权限（延后到事件循环，避免嵌在加载回调里）——原先只有一行 `print`，GUI 里根本看不到 | `ui/mixins/plugins_ui_mixin.py` | 2 用例：权限切分；扣留后弹窗告知 |
+| 4-3 | `PluginProcess.stop()` 先关闭子进程 stdin（读取线程读到 EOF 自然退出），`join` 由 1 s 放宽到 3 s；`_reader` 在停止过程中不再派发新的 `api.call`，改为回错误给插件——避免旧插件在 UI 已开始销毁后继续回调 | `core/plugin_supervisor.py` | 由隔离插件集成用例覆盖（`test_v225_isolated_ui` / `test_v226_isolated_e2e`） |
+| 4-5 | 外部文件变更（`QFileSystemWatcher`）与多实例 IPC 的处理器改用 `Qt.QueuedConnection`，把模态对话框移出 watcher / socket 回调栈，消除嵌套事件循环 | `ui/mixins/window_theme_mixin.py`；`ui/mixins/window_remote_mixin.py` | 1 静态用例 + 既有冲突用例全部通过 |
+
+**验证**：`ruff` 通过；`test_plugin_permissions` + `test_multi_instance_conflict` 25 passed；隔离插件 7 passed / 3 passed+1 skipped；本批回归仅 `test_instance_broadcast` 两个命名管道用例失败（沙箱环境，已知）。
+
+---
+
+## 附录 J：第六批 P2 修复（IPC 校验 / 工作区信任 / 文档一致性）
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 2-4 | 新增 `validate_message()` 与 64 KiB 单条消息上限：未知类型、字段类型错误、超长路径、非法 `pid`/`mtime` 一律在分发前丢弃。**明确不做"伪认证"**——同用户进程本来就能读写你的文件，真做握手也只是自我安慰；真正的边界是"管道按用户名命名 + 操作系统 ACL"。残余风险（同用户进程可注入合法消息）已在 §5.1 如实标注 | `infrastructure/instance_broadcast.py` | 2 用例：校验矩阵（合法/未知类型/类型错/超长/非法 pid）、分发过滤（畸形与超长不触发信号） |
+| 2-6 | `.qingcao/tasks.json` 首次运行前弹"信任此工作区的任务？"确认，**逐条展示完整命令行（含 cwd）**；确认后按工作区路径哈希记入 QSettings，提供 `mark_workspace_trusted(root, False)` 撤销；拒绝则不运行 | `core/project_tasks.py`；`ui/task_panel.py` | 3 用例：工作区标识稳定、信任往返、命令展示 |
+| 5-8 | README 纠正过时表述：不再声称"无进程隔离 / 沙箱原型已移除"，改为"默认同进程，清单 `sandbox: true` 的插件可由子进程承载，隔离降低风险但不是完整安全边界" | `README.md` | 1 用例：README 不再含"无进程隔离"，且提到子进程隔离 |
+
+**验证**：`ruff` 通过；`test_workspace_trust` 6 passed；多实例相关 18 passed；`test_v226_docs_audit` 通过。
+
+---
+
+## 附录 K：第七批 P2 修复（TLS / 真异步保存 / 依赖锁）
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 2-7 | 注册表 TLS 校验**不可关闭**：新增 `resolve_registry_tls()` 恒返回 `True`；历史开关（`QINGCAO_REGISTRY_VERIFY_TLS=0`、QSettings `registry_verify_tls`）只会打印告警。注册表下发的是可执行代码，一次 MITM 就足以让"安装插件"变成"装木马" | `ui/plugin_input_validation.py`；`ui/plugin_client.py` | 1 用例：显式要求关闭仍返回 True |
+| 4-8 | `SessionAutosaveWorker` 改为**真正异步**：GUI 线程只调用 `_collect_for_save()` 收集数据（要读 QWidget），磁盘写入交给工作线程 `_commit()`，结果经 `saved` 信号回到主线程；上一轮未写完时跳过本轮（避免两个线程同写一个会话文件） | `app/session_save.py`；`app/session_worker.py` | 2 用例：工作线程写盘并回报成功；忙时跳过 |
+| 5-4 | 发布构建改为安装 `requirements-lock.txt`（原为范围约束）；lock 补齐 `cryptography`；新增 `tools/check_lock.py`：校验"每个直接依赖都已锁定 + 版本满足 requirements.txt 区间"，测试里直接跑它 | `tools/check_lock.py`；`requirements-lock.txt`；`.github/workflows/release.yml`；`tests/test_dependency_lock.py` | 4 用例 |
+
+### K.1 顺带：架构棘轮逼出来的模块拆分
+
+这批改动把两个文件顶过了仓库的架构门禁（业务文件 ≤1,300 行，白名单文件另有上限），
+`test_v225_architecture_ratchet` 直接变红 —— 因此按规矩**抽模块**而不是调上限：
+
+| 新模块 | 内容 | 效果 |
+|---|---|---|
+| `core/document_draft.py` | 草稿目录/命名/读取/列举（`Document` 上保留薄封装以兼容既有调用点与 monkeypatch） | `core/document_core.py` 1474 → **1419** |
+| `ui/plugin_input_validation.py` | 插件名/依赖白名单、路径越界、ZIP 成员校验、TLS 解析 | `ui/plugin_client.py` 1542 → **1408** |
+| `ui/plugin_security.py` | 包哈希、签名校验、安全状态/筛选/来源徽章 | 同上，并让这组安全逻辑独立可测 |
+
+**验证**：`ruff` 通过；`test_v224_architecture_split` 14 passed；市场/存储/注册表相关 92 passed；`test_document` + session + lock 76 passed。
+
+---
+
+## 附录 L：收尾批（更新检查同意 / 子进程窗口 / 仓库卫生）
+
+| 编号 | 修复内容 | 位置 | 回归验证 |
+|---|---|---|---|
+| 2-2 | 启动不再静默联网：新增 `resolve_update_preference()`，**首次启动询问一次**"是否允许检查更新"（默认「否」），答案写入 `check_update` / `update_check_asked`；`check_update` 默认值由 `True` 改为 `False` | `core/updater.py`；`app/main_run.py`；`app/preferences.py` | 3 用例：只问一次、默认不联网、默认值已改 |
+| 2-8 | 移除**全局** `subprocess.Popen` 替换：`install_no_window_default()` 改为废弃空实现（恒返回 `False`，且不再改动 `Popen`）；需要隐藏控制台的调用点改为显式传 `**hidden_kwargs()`（`git_client` 两处、`plugin_supervisor`、`project_tasks`、`plugin_sandbox_rpc`） | `core/subprocess_utils.py`；`core/git_client.py`；`core/plugin_supervisor.py`；`core/project_tasks.py`；`infrastructure/plugin_sandbox_rpc.py`；`app/main_run.py` | 2 用例：`main_run` 不再调用、`Popen` 身份不变 |
+| 5-6 | 新增 `tools/check_repo_hygiene.py`（列出根目录杂物与构建产物，可 `--fail` 接 CI）；`.gitignore` 补齐根目录残留条目，避免 `git add -A` 误提交 | `tools/check_repo_hygiene.py`；`.gitignore` | 2 用例：杂物识别；残留物必须被 gitignore 覆盖 |
+
+### L.1 需要你手动完成的两件事
+
+沙箱禁止删除既有文件（与写入同理），因此物理清理请在你的正常会话执行：
+
+```powershell
+# 1) 根目录运行时杂物（已全部被 .gitignore 覆盖，不会再误提交）
+Remove-Item crash.log, findstr, msg.txt, plugin_report.txt, session.json
+
+# 2) 两个已跟踪的示例文件，建议从版本库移除
+git rm Hello.java test.py
+```
+
+当前 `python tools/check_repo_hygiene.py` 报告：
+
+```
+[hygiene] 根目录杂物 5 个:
+  - crash.log / findstr / msg.txt / plugin_report.txt / session.json
+[hygiene] 构建/缓存目录（可清理，不影响源码）:
+  .pytest_cache, .ruff_cache, __pycache__, build, dist, release_runtime
+```
+
+### L.2 修复总览
+
+| 类别 | 数量 | 状态 |
+|---|---|---|
+| P0 | 1 | 已修（附录 C，含实测复现与回归用例） |
+| P1 | 9 | 已修（附录 D，另顺带修掉 3 个新发现缺陷） |
+| P2（2.x 信任/IPC） | 8 | **全部已修**（附录 E/J/K/L） |
+| P2（3.x 数据完整性） | 7 | **全部已修**（3-5 按"默认关闭"处理，见附录 M） |
+| P2（4.x 并发） | 8 | **全部已修**（附录 E/F/I/H/K） |
+| P2（5.x 工程/发布） | 8 | 7 个已修；**5-6 的物理删除待你执行**（工具与 gitignore 已就位） |
+
+**验证**：`ruff` 全绿；本批回归 41 passed；此前累计回归（架构棘轮、市场/存储、document/session/lock、隔离插件、IPC 等）均通过。
+
+---
+
+## 附录 M：3-5 收尾（默认不再改写保存字节）
+
+| 编号 | 修改 | 位置 | 回归验证 |
+|---|---|---|---|
+| 3-5 | **默认关闭**"裁剪行尾空白"与"补末尾换行"：`DEFAULTS` 两项改为 `False`，`save_file()` 的回退默认值同步改为 `False`；需要的人可在设置里自行开启。此前默认开启意味着一次普通 Ctrl+S 就会裁掉 Markdown 行尾双空格、给无末尾换行的文件补一个换行，并产生整文件 diff | `app/preferences.py::DEFAULTS`；`core/editor_save.py::save_file` | 2 用例：默认保存后文件字节不变；默认值为 `False`。原"裁剪"用例改为显式开启偏好 |
+
+**行为变更（需告知用户）**：老用户升级后，这两项会变回默认关闭；此前被自动裁剪过的文件不会被回滚。
+在意行尾整洁的用户可在「设置 → 编辑器」重新勾选。
+
+---
+
+## 附录 N：真机全量测试结果（2026-12-01 15:16）
+
+| 项目 | 内容 |
+|---|---|
+| 命令 | `python -m pytest -q --timeout=180 -p no:cacheprovider` |
+| 会话 | **完全权限**（避开 DSH 沙箱对命名管道与子目录写入的限制） |
+| 结果 | **1,533 passed / 5 skipped / 0 failed**（收集 1,538 节点 / 296 个测试文件），退出码 0 |
+| 日志 | 22 KB，`FAILED` / `ERROR` / `Traceback` 命中数均为 **0**；进度计数 1,533 + 5 与收集总数一致 |
+
+**结论**：此前在受限沙箱中出现的 11 个失败（命名管道、子目录写入）全部是**环境限制**，
+本次全量确认它们与本轮改动无关；改动后的代码库在真实环境下**全量通过**。
