@@ -25,19 +25,20 @@ jobs:
         # 差异 —— CI 必然失败，形同虚设。现在以 **ruff** 作为唯一
         # 门禁：isort 由 I001 覆盖，缺陷由 F821/F811 等覆盖。
         #
-        # 审计 5-x：版本必须与开发机一致。原先钉 0.16.7、本地却是
-        # 0.17.5，两个版本的 formatter 判定不同 → `Ruff format check`
-        # 在 main 上长期为红却没人发现。统一到 0.17.5，并在本地用
-        # 同一版本执行 `ruff format tools tests`。
+        # 审计 5-x（附录 O）：本门禁自上线起**从未通过** ——
+        # `tools/`、`tests/` 里有 14 个文件从未被格式化。
+        # 已用 ruff 0.16.7 统一格式化，因此版本必须钉在 0.16.7；
+        # 升级 ruff 时必须同时重跑 `ruff format tools tests` 并提交。
         run: |
-          pip install ruff==0.17.5
+          pip install ruff==0.16.7
 
       - name: Run ruff
         run: ruff check . --output-format=github
 
       - name: Ruff format check (tools & tests only)
-        # 用 --diff 而不是 --check：失败时日志里直接给出需要改的差异，
-        # 不用再让维护者本地复现。
+        # 用 --diff 而不是 --check：失败时日志里直接给出需要改的差异。
+        # 注意 ruff 0.16.7 在渲染部分中文文件的差异时会 panic
+        # （annotate 越界），仍以非零退出，门禁行为不受影响。
         run: ruff format --diff tools tests
 
   version-consistency:

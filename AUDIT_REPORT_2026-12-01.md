@@ -752,13 +752,13 @@ git rm Hello.java test.py
 | `Lint & Test` → `lint` | `Ruff format check (tools & tests only)` 失败；`ruff check` 本身通过 | **在本次改动之前就已红**：提交 `bdf7d39`（改动前 `origin/main`）的 check suite 已是 `failure`，且该套件含 4 个 job，与 `Lint & Test` 结构一致 |
 | `Security Audit` | 新改为阻断的 `Audit locked requirements (blocking)` 失败 | 门禁**首次真正生效**即抓到问题（旧实现是 `continue-on-error` + `|| true`，永远绿） |
 
-### O.1 根因：ruff 版本不一致 + 从未格式化
+### O.1 根因：14 个文件从未格式化
 
-- CI 钉 `ruff==0.16.7`，开发机是 `0.17.5`，两个版本的 formatter 判定不同；
-- `tools/ tests/` 里有 **14 个文件从未被格式化**（13 个测试 + `tools/release_verify.py`），
-  因此这道门禁从上线起就没真正通过过。
+与版本无关——CI 与开发机**用的都是 `ruff 0.16.7`**（我最初误判为版本漂移，已核实纠正）。
+真实原因很直接：`tools/`、`tests/` 里有 **14 个文件从未被格式化**
+（13 个测试 + `tools/release_verify.py`），因此这道门禁从上线起就没真正通过过。
 
-### O.2 附带发现：ruff 0.17.5 的渲染 bug
+### O.2 附带发现：ruff 0.16.7 的渲染 bug
 
 10 个含中文的测试文件在 `ruff format --check` **渲染差异**时会 panic：
 
@@ -772,6 +772,10 @@ thread 'main' panicked at crates/ruff_annotate_snippets/src/renderer/source_map.
 
 ### O.3 处置
 
-- `lint.yml`：ruff 钉到 **0.17.5**（与开发机一致），格式门禁改为 `ruff format --diff tools tests`，失败时日志直接给出差异；
-- 执行一次 `ruff format tools tests` 后提交；
+- 用 `ruff 0.16.7` 执行一次 `ruff format tools tests`（14 个文件，纯格式化差异），提交；
+- `lint.yml` 的 ruff **保持 0.16.7**（即实际格式化所用的版本；升级版本必须同时重跑格式化）；
+- 格式门禁改为 `ruff format --diff tools tests`，失败时日志直接给出差异；
 - `Security Audit` 待取失败日志后判定：CVE（升版本）还是版本在公开索引无法解析（重建锁文件）。
+
+> 更正记录：先前一次提交（`07f95ca`）的说明里写"ruff 0.17.5"，系误判版本所致；
+> 实际统一使用的是 0.16.7，`lint.yml` 已钉回该版本。
