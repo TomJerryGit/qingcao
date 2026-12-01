@@ -774,8 +774,25 @@ thread 'main' panicked at crates/ruff_annotate_snippets/src/renderer/source_map.
 
 - 用 `ruff 0.16.7` 执行一次 `ruff format tools tests`（14 个文件，纯格式化差异），提交；
 - `lint.yml` 的 ruff **保持 0.16.7**（即实际格式化所用的版本；升级版本必须同时重跑格式化）；
-- 格式门禁改为 `ruff format --diff tools tests`，失败时日志直接给出差异；
-- `Security Audit` 待取失败日志后判定：CVE（升版本）还是版本在公开索引无法解析（重建锁文件）。
+- 格式门禁改为 `ruff format --diff tools tests`，失败时日志直接给出差异。
+
+### O.4 Security Audit 的真实原因（已定位）
+
+CI 日志给出了完整答案，**不是漏洞、也不是版本解析失败**：
+
+```
+Run python -m pip_audit -r requirements-lock.txt --format markdown --output pip-audit-lock.md
+No known vulnerabilities found
+cat: pip-audit-lock.md: No such file or directory
+Error: Process completed with exit code 1.
+```
+
+根因：`pip-audit` 在**没有发现漏洞时不会创建 `--output` 文件**，而该步骤随后无条件 `cat` 它；
+GitHub Actions 的 bash 是 `-e` 模式，`cat` 失败即整步失败。也就是说：
+**锁文件本身是干净的**（无 CVE、无解析失败），红的是"报告读取"逻辑。
+
+修复（`security.yml`）：保存审计退出码 → 报告存在则打印 → 以原退出码结束。
+效果是"有漏洞才红"，且**失败时把报告打进日志**（原写法在失败时会因 `-e` 直接中断，反而看不到详情）。
 
 > 更正记录：先前一次提交（`07f95ca`）的说明里写"ruff 0.17.5"，系误判版本所致；
 > 实际统一使用的是 0.16.7，`lint.yml` 已钉回该版本。

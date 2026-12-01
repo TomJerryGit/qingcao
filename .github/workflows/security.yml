@@ -40,9 +40,23 @@ jobs:
         # 锁文件是发布实际使用的依赖集合：发现漏洞必须让流水线变红。
         # 修复（P1-8）：原先 continue-on-error + `|| true`，永远为绿，
         # 使 docs 里的"无已知漏洞"变成一次性人工结论而非持续保证。
+        #
+        # 修复（附录 O）：pip-audit 在**没有漏洞时不会创建 --output 文件**，
+        # 原先无条件 `cat` 会让干净的构建也失败（bash -e）。这里改为：
+        #   * 先保存退出码，再按需打印报告；
+        #   * 有漏洞时把报告打到日志（便于修复），但仍以非零退出让流水线变红。
         run: |
+          set +e
           python -m pip_audit -r requirements-lock.txt --format markdown --output pip-audit-lock.md
-          cat pip-audit-lock.md
+          status=$?
+          if [ -f pip-audit-lock.md ]; then
+            cat pip-audit-lock.md
+          elif [ "$status" -eq 0 ]; then
+            echo "requirements-lock.txt: no known vulnerabilities"
+          else
+            echo "pip-audit 未生成报告且以退出码 $status 结束，详见上方输出"
+          fi
+          exit $status
 
       - name: Audit Linux CI requirements
         continue-on-error: true
