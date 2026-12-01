@@ -866,5 +866,22 @@ python tools/check_lock.py --require-hashes
 （1,543 节点）。首次全量在 74% 处遇到既有的 Qt 原生崩溃（`0xC0000005`，
 崩溃前 0 失败），重跑即通过 —— 该崩溃与本轮改动无关，CI 用 3 分片可规避。
 
+### P.3 `pip-compile` 在中文 Windows 上的编码陷阱
+
+`pip-compile` 首次运行直接崩在：
+
+```
+UnicodeDecodeError: 'gbk' codec can't decode byte 0xaf in position 54
+```
+
+原因：pip 的 `auto_decode` 在文件**没有 BOM、也没有 PEP 263 编码声明**时，
+会退回 `locale.getpreferredencoding()` —— 中文 Windows 上是 GBK，而
+`requirements*.txt` 里的中文注释是 UTF-8。四个依赖文件全部中招
+（`requirements.txt` / `-lock` / `-linux-ci` / `-dev`）。
+
+修复：四份文件首行加 `# -*- coding: utf-8 -*-`（PEP 263 cookie 优先于 locale）。
+`tools/check_lock.py` 不受影响（cookie 是注释行）。这个坑对**任何**在中文
+Windows 上用 pip 读这两份文件的场景都成立（发布构建、`pip install -r`）。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

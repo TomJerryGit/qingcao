@@ -167,6 +167,10 @@ session.json
 # 由 tools/check_version.py 在 CI 校验一致性，无需入库。
 /installer_version.iss
 
+# ---- 工具虚拟环境（pip-compile 生成 hash 用） ----
+/.venv-pipcompile/
+/pipcompile.log
+
 release_runtime/
 
 tools/procdump/
