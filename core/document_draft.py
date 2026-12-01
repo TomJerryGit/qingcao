@@ -5,6 +5,7 @@
 / `read_draft()` / `list_drafts()`），便于测试与既有调用点继续使用。
 """
 
+import datetime
 import hashlib
 import os
 from typing import Optional
@@ -94,3 +95,92 @@ def list_drafts(directory: Optional[str] = None) -> list:
         out.append((p, original or "", text, mt))
     out.sort(key=lambda item: item[3], reverse=True)
     return out
+
+
+class DocumentDraftMixin:
+    """草稿写入与删除（`Document` 的方法，抽出以控制单文件规模）
+
+    宿主需提供：`meta`、`provider`、`_draft_timer`、`_draft_dir()`、
+    `draft_path()`、`get_text()`、`_draft_text_getter`、
+    `_draft_path_used`、`_draft_origin`。
+    """
+
+    def _save_draft(self):
+        """保存草稿到临时目录"""
+        if not self.meta.modified:
+            self._draft_timer.stop()
+            return
+
+        # 防御：provider 未打开时静默跳过，避免无意义的错误日志
+        if not self.provider or not self.provider.is_open:
+            self._draft_timer.stop()
+            return
+
+        try:
+            draft_dir = self._draft_dir()
+            os.makedirs(draft_dir, exist_ok=True)
+
+            # 使用文件路径哈希作为草稿名；未命名文档用实例唯一标识
+            draft_file = self.draft_path()
+            if not draft_file:
+                return
+
+            # 原子写：先前缀临时文件，成功后替换，避免写一半留下坏草稿
+            tmp_file = draft_file + ".tmp"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                f.write("# QingCao Draft\n")
+                f.write(f"# Original: {self.meta.filepath or '(未命名)'}\n")
+                f.write(f"# Saved: {datetime.datetime.now().isoformat()}\n")
+                f.write(f"# Encoding: {self.meta.encoding}\n")
+                f.write("# ---\n")
+                # 优先取屏幕文本：大文件编辑期间 provider 是旧快照（3-4）
+                text = None
+                if self._draft_text_getter is not None:
+                    try:
+                        text = self._draft_text_getter()
+                    except Exception:
+                        text = None
+                if text is None:
+                    text = self.get_text()
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_file, draft_file)
+            self._draft_path_used = draft_file
+
+            # 由旧草稿恢复的文档：新草稿已安全落盘，删除源文件，
+            # 避免下次启动重复提示、重复恢复成多个标签（3-3）
+            if self._draft_origin and os.path.abspath(self._draft_origin) != os.path.abspath(
+                draft_file
+            ):
+                try:
+                    os.remove(self._draft_origin)
+                except Exception:
+                    pass
+                self._draft_origin = None
+
+        except Exception as e:
+            print(f"[Document] 草稿保存失败: {e}")
+
+    def delete_draft(self):
+        """删除当前文档的草稿文件
+
+        注意：调用方必须确保"内容已确实保存成功"，否则会丢掉唯一的
+        崩溃恢复副本（见 `close_document` 的修复说明）。
+
+        修复（3-3）：同时删除"本次会话实际写出的草稿"——另存为之后
+        `draft_path()` 会变成新路径的哈希，旧的未命名草稿不会被清理。
+        """
+        targets = []
+        current = self.draft_path()
+        if current:
+            targets.append(current)
+        if self._draft_path_used and self._draft_path_used not in targets:
+            targets.append(self._draft_path_used)
+        for draft_file in targets:
+            try:
+                if os.path.exists(draft_file):
+                    os.remove(draft_file)
+            except Exception:
+                pass
+        self._draft_path_used = None
