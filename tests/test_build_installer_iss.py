@@ -42,3 +42,33 @@ def test_installer_includes_generated_version_file():
     """installer.iss 必须 include 生成文件，否则版本号会退回硬编码"""
     src = open(os.path.join(ROOT, "installer.iss"), encoding="utf-8").read()
     assert '#include "installer_version.iss"' in src
+
+
+def test_check_inno_setup_reports_missing(monkeypatch):
+    """找不到 ISCC 时必须返回 1（发布前检查据此中止）"""
+    mod = _load_build_installer()
+    monkeypatch.setattr(mod, "find_inno_setup", lambda: None)
+    assert mod.check_inno_setup() == 1
+
+
+def test_check_inno_setup_reports_found(monkeypatch):
+    mod = _load_build_installer()
+    monkeypatch.setattr(mod, "find_inno_setup", lambda: r"C:\fake\ISCC.exe")
+    assert mod.check_inno_setup() == 0
+
+
+def test_find_inno_setup_covers_per_user_winget_path(monkeypatch, tmp_path):
+    """winget 默认装到 %LOCALAPPDATA%\\Programs\\Inno Setup 6，必须能识别
+
+    单测不依赖真实安装：把 LOCALAPPDATA 指向临时目录并造出假的 ISCC.exe。
+    """
+    fake_local = tmp_path / "LocalAppData"
+    iscc = fake_local / "Programs" / "Inno Setup 6" / "ISCC.exe"
+    iscc.parent.mkdir(parents=True)
+    iscc.write_text("", encoding="utf-8")
+
+    mod = _load_build_installer()
+    monkeypatch.setenv("LOCALAPPDATA", str(fake_local))
+    monkeypatch.setattr(mod.shutil, "which", lambda name: None)
+    found = mod.find_inno_setup()
+    assert found is not None and found.endswith("ISCC.exe"), found

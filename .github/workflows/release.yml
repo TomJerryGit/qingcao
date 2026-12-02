@@ -138,18 +138,9 @@ jobs:
       # 这里提前检查，失败发生在发布之前。
       - name: Ensure Inno Setup
         shell: powershell
-        run: |
-          $candidates = @(
-            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-            "C:\Program Files\Inno Setup 6\ISCC.exe",
-            "C:\Program Files (x86)\Inno Setup 5\ISCC.exe"
-          )
-          foreach ($c in $candidates) {
-            if (Test-Path $c) { Write-Host "ISCC found: $c"; exit 0 }
-          }
-          $cmd = Get-Command iscc -ErrorAction SilentlyContinue
-          if ($cmd) { Write-Host "ISCC found: $($cmd.Source)"; exit 0 }
-          throw "未安装 Inno Setup。请在 runner 上执行: choco install innosetup -y（安装后重跑本 workflow）"
+        # 判定逻辑与 build_installer.py 共用（find_inno_setup 还覆盖
+        # winget 的 per-user 路径 %LOCALAPPDATA%\Programs\Inno Setup 6）。
+        run: python build_installer.py --check
 
       - name: Build installer
         shell: powershell

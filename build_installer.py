@@ -67,24 +67,35 @@ def find_inno_setup():
     return None
 
 
+def check_inno_setup() -> int:
+    """检查 Inno Setup 是否可用（供 CI 的发布前置检查复用）
+
+    审计附录 S：发布流水线原先在缺 ISCC 时静默跳过安装包、仍创建 Release。
+    这里把"能否找到编译器"做成单一判定入口，避免 YAML 里再复制一套路径逻辑
+    （`find_inno_setup` 还覆盖 winget 装的 per-user 路径）。
+    """
+    iscc = find_inno_setup()
+    if iscc:
+        print("[OK] Inno Setup: " + iscc)
+        return 0
+
+    print("[ERROR] 未找到 Inno Setup（安装包构建被中止）")
+    print("  下载: https://jrsoftware.org/isdl.php")
+    print("  或:   winget install JRSoftware.InnoSetup")
+    print("  或:   choco install innosetup -y")
+    print("  注意: winget 默认装到 %LOCALAPPDATA%\\Programs\\Inno Setup 6，本脚本已覆盖该路径")
+    return 1
+
+
 def main():
     print("=" * 60)
     print("青草编辑器 - 安装包构建")
     print("=" * 60)
 
-    # 1. 检查 Inno Setup
-    iscc = find_inno_setup()
-    if not iscc:
-        print("[ERROR] 未找到 Inno Setup")
-        print()
-        print("请从以下地址下载并安装:")
-        print("  https://jrsoftware.org/isdl.php")
-        print()
-        print("或使用 chocolatey:")
-        print("  choco install innosetup")
+    # 1. 检查 Inno Setup（失败时已由 check_inno_setup 打印指引）
+    if check_inno_setup() != 0:
         return 1
-
-    print("[OK] Inno Setup: " + iscc)
+    iscc = find_inno_setup()
 
     # 2. 检查 dist
     dist = os.path.join(ROOT, 'dist', 'QingCaoEditor')
@@ -152,5 +163,21 @@ def main():
     return 0
 
 
+def cli(argv=None) -> int:
+    """命令行入口：`--check` 只检查编译环境（供 CI 前置检查使用）"""
+    import argparse
+
+    ap = argparse.ArgumentParser(description="构建 Windows 安装程序")
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="只检查 Inno Setup 是否可用，不执行构建",
+    )
+    args = ap.parse_args(argv)
+    if args.check:
+        return check_inno_setup()
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli())

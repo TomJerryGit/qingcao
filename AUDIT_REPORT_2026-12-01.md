@@ -1008,5 +1008,27 @@ Release 照常创建，直到最后 `Verify release assets` 因
 **runner 侧的一次性动作**（约 30 MB）：
 `choco install innosetup -y`（或 `winget install JRSoftware.InnoSetup`）。
 
+### S.1 更正：Inno Setup 本来就装了（只是装在用户目录）
+
+附录 R 里"本机未安装 Inno Setup"的判断是**错的**：本机通过 winget 装在了
+`%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`（目录 32.6 MB），而我最初只在
+`C:\Program Files*` 下查找——`build_installer.py::find_inno_setup()` 其实一直覆盖
+这个 per-user 路径。
+
+因此把 CI 的检查逻辑**收敛到脚本自身**：新增 `python build_installer.py --check`
+（内部调用 `check_inno_setup()`），`release.yml` 直接调用它，不再在 YAML 里复制
+一套路径判断（否则就会像这次一样漏掉用户目录）。
+
+**端到端实测**（完全权限会话）：
+
+```
+python build.py --clean --no-upx --quiet   → dist/QingCaoEditor/QingCaoEditor.exe (8.1 MB)
+python build_installer.py                  → installer/QingCaoEditor_Setup_v2.26.43.exe
+                                             44.04 MB，SHA256 E0AF7F39…FAACD
+```
+
+日志确认 `installer_version.iss` 生成为 v2.26.43 并被 ISCC 正确内联，安装包
+按仓库命名规则产出。**发版链路（打包 → 版本注入 → 编译安装包）现已全段验证。**
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
