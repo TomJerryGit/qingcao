@@ -1069,7 +1069,9 @@ python build_installer.py                  → installer/QingCaoEditor_Setup_v2.
 
 - 每行一个 pytest nodeid，必须在上方注释写明"为什么是平台差异而非缺陷"；
 - 清单**只允许缩小**，新增条目需在 PR 说明；
-- 失败时上传 `linux-tests.xml`（JUnit），便于定位。
+- 失败时上传 `linux-tests.xml`（JUnit），并新增 `tools/junit_to_annotations.py`
+  把失败用例转成 **GitHub 注解** —— CI 日志下载需要仓库管理员权限，
+  而注解可公开读取，便于在没有 admin 权限时定位（本轮正是这么用的）。
 
 **预期**：首次运行可能变红 —— 这正是目的（Windows 的绿不再掩盖 Linux 的问题）。
 处理方式：把失败 nodeid 连同原因补进登记表，或直接修复。

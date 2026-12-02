@@ -105,6 +105,14 @@ jobs:
           echo "deselect: ${DESELECTS:-<none>}"
           xvfb-run -a python -m pytest tests -q --junitxml=linux-tests.xml $DESELECTS
 
+      - name: Annotate test failures
+        # 原因：失败用例以 GitHub 注解输出，便于无仓库管理权限时也能定位
+        #       （CI 日志下载需要 admin，annotations 是公开可读的）。
+        # 移除条件：GitHub 允许公开读取 Actions 日志后删除。
+        if: always()
+        continue-on-error: true
+        run: python tools/junit_to_annotations.py linux-tests.xml --limit 50
+
       - name: Upload test report
         # 原因：仅上传诊断报告，测试结论已由上一步退出码决定；
         #       上传失败不应掩盖或改写测试结果。
