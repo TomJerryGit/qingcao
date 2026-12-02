@@ -1030,5 +1030,22 @@ python build_installer.py                  → installer/QingCaoEditor_Setup_v2.
 日志确认 `installer_version.iss` 生成为 v2.26.43 并被 ISCC 正确内联，安装包
 按仓库命名规则产出。**发版链路（打包 → 版本注入 → 编译安装包）现已全段验证。**
 
+### S.2 安装 / 卸载冒烟
+
+参数：`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOICONS /DIR=<临时目录>`
+
+| 阶段 | 结果 |
+|---|---|
+| 静默安装 | ✅ exit 0；471 个文件 / 150.8 MB；主程序与 `unins000.exe` 存在 |
+| 卸载项注册 | ✅ 安装后出现，卸载后归零 |
+| 静默卸载 | ✅ exit 0；安装目录删除 |
+| `QingCao.Document` 关联 | ✅ 清理干净 |
+| `.qc` 扩展名键 | ⚠️ 保留但**为空**（0 值 0 子键）——`uninsdeletevalue` 的标准行为：只删关联值，避免破坏他人类似关联 |
+
+**结论**：安装、卸载、版本注入、资产命名均符合 `ci_publish_release.py` 预期。
+若要让卸载连空 `.qc` 键也清掉，把 `installer.iss` 该行的
+`uninsdeletevalue` 改为 `uninsdeletekey` 即可（`.qc` 为本应用独占扩展名）。
+完整记录见 `docs/installer_verification.md` 的 v2.26.43 章节。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
