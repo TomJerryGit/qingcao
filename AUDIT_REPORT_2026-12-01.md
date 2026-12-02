@@ -931,5 +931,46 @@ python tools/check_lock.py --require-hashes
 **验证**：i18n 相关 13 passed；测试前后 `docs/i18n_coverage_report.md` 的
 SHA256 完全一致；工作区保持干净。其余测试对 `docs/`、`locale/` 均为只读。
 
+### Q.1 `data/` 下被跟踪的生成物
+
+`data/` 是运行时目录，但其中有 4 个文件被跟踪：
+
+| 文件 | 判定 |
+|---|---|
+| `data/spell_ignore.txt` | **保留**：拼写插件启动时读取的默认忽略表，测试依赖其存在 |
+| `data/perf_history.jsonl` | **保留**：`tools/perf_dashboard.py` 的数据源（历史性能数据） |
+| `data/plugin_audit.json` | **取消跟踪**：全仓无任何引用 |
+| `data/plugin_sandbox_report.json` | **取消跟踪**：`tools/plugin_sandbox_audit.py` 的输出 |
+
+两条已加入 `.gitignore`；取消跟踪需在本机执行：
+
+```powershell
+git -C D:\QingCaoEditor rm --cached data/plugin_audit.json data/plugin_sandbox_report.json
+```
+
+`docs/` 下 300+ 报告按项目惯例继续提交，不在本次清理范围内。
+
+---
+
+## 附录 R：发版链路实测（打包从未真正验证过）
+
+此前只改过 `build.py` 的 spec 生成逻辑（`SPECPATH`、去掉 `docs`、`collect_all(winpty)`），
+但从未真正构建过一次。本次完整演练：
+
+| 步骤 | 结果 |
+|---|---|
+| `python tools/check_version.py` | ✅ 全部一致（2.26.43） |
+| `python build.py --clean --no-upx --quiet` | ✅ 退出码 0，spec 生成（4.8 KB） |
+| 产物 `dist/QingCaoEditor/QingCaoEditor.exe` | ✅ 8.1 MB，`_internal/` 内含 winpty（`winpty-agent.exe`、`OpenConsole.exe`） |
+| 资源目录 | ✅ `locale` / `themes` / `plugins` 均在；**`docs/` 未被误打包** |
+| 体积构成 | `.dll` 82.4 MB、`.pyd` 39.6 MB、`.exe` 11.7 MB、`.qm` 5.5 MB、`.json` 4.2 MB |
+| 冒烟测试 | ✅ 运行 `QingCaoEditor.exe --version` 输出 `青草编辑器 v2.26.43` 与 Python 3.11.9 |
+| `python build_installer.py` | ⚠️ 本机未安装 Inno Setup（`ISCC.exe` 不存在），安装包生成未验证；CI runner 上具备该工具链 |
+| 构建后工作区 | ✅ 干净（`*.spec`、`build/`、`dist/` 均已被 `.gitignore` 覆盖） |
+
+**结论**：spec 生成 → PyInstaller → 可执行文件运行，整条链路可用；我们改过的
+"不再打包 internal docs""spec 可迁移""winpty 收集"三项在真实构建中均生效。
+唯一未覆盖的是 Inno Setup 安装包环节（需在 CI 或装了 ISCC 的机器上验证）。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

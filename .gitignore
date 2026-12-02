@@ -171,6 +171,14 @@ session.json
 /.venv-pipcompile/
 /pipcompile.log
 
+# ---- data/ 下的生成物 ----
+# 注意：`/data/` 整个目录早已被忽略（见下方原有规则），但历史上有 4 个文件
+# 被提前跟踪；其中 spell_ignore.txt（默认忽略表）与 perf_history.jsonl
+# （性能看板数据源）是有意保留的输入，另外两个生成物应 `git rm --cached`
+# 取消跟踪（审计附录 Q.1）：
+#   data/plugin_audit.json
+#   data/plugin_sandbox_report.json
+
 release_runtime/
 
 tools/procdump/
