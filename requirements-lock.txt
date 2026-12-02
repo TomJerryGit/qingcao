@@ -2,10 +2,12 @@
 # 青草编辑器直接依赖锁定（Windows 构建环境，2026-12-01）
 # 用途：可复现安装/审计；传递依赖仍由 pip 解析。
 #
-# 说明（审计 5-4）：本文件是**精确版本**清单，不含 hash。/hash 需由
-# `pip-compile --generate-hashes` 在联网环境生成；在此之前至少保证：
+# 说明（审计 5-4 / 附录 P）：本文件是**精确版本 + sha256** 清单，
+# 用于可复现安装与一致性校验：
 #   * 发布构建安装的是本文件（.github/workflows/release.yml），而不是范围约束；
-#   * `tools/check_lock.py` 校验本文件与 requirements.txt 保持一致。
+#   * `tools/check_lock.py --require-hashes` 校验版本区间与 hash 完整性；
+#   * hash 由 `tools/gen_lock_hashes.py --write` 从 PyPI 元数据生成（不下载产物）；
+#   * `pip-audit` 不解析 --hash，审计时用 `--strip-out` 生成等价清单。
 PyQt5==5.15.11 \
     --hash=sha256:6cd75628f6e732b1ffcfe709ab833a0716c0445d7aec8046a48d5843352becb6 \
     --hash=sha256:76be0322ceda5deecd1708a8d628e698089a1cea80d1a49d242a6d579a40babd \
