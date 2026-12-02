@@ -121,7 +121,11 @@ def main():
     ap.add_argument("--lang", default="en_US")
     ap.add_argument("--check", action="store_true", help="覆盖率不足时退出码 1（CI 门禁）")
     ap.add_argument("--min-corpus", type=float, default=100.0)
-    ap.add_argument("--out", default=os.path.join(ROOT, "docs", "i18n_coverage_report.md"))
+    ap.add_argument(
+        "--out",
+        default=None,
+        help="报告输出路径；--check 且未指定时**不写文件**（避免弄脏工作区）",
+    )
     args = ap.parse_args()
     template = json.load(io.open(TEMPLATE, encoding="utf-8"))
     lang_file = os.path.join(ROOT, "locale", args.lang, "strings.json")
@@ -193,10 +197,21 @@ def main():
         "- 未翻译项安全回退中文；长尾继续分批补充。",
         "",
     ]
-    io.open(args.out, "w", encoding="utf-8", newline="\n").write("\n".join(lines))
+    out_path = args.out or os.path.join(ROOT, "docs", "i18n_coverage_report.md")
+    wrote = False
+    # --check 只做门禁校验；未显式给 --out 时不应改写仓库里的报告文件，
+    # 否则每次跑测试都会把 docs/i18n_coverage_report.md 弄脏（审计附录 Q）。
+    if args.out or not args.check:
+        io.open(out_path, "w", encoding="utf-8", newline="\n").write("\n".join(lines))
+        wrote = True
     print(
-        "[i18n] template=%d en=%d ui_ratio=%.1f%% -> %s"
-        % (len(template), len(en), ui_ratio, args.out)
+        "[i18n] template=%d en=%d ui_ratio=%.1f%% %s"
+        % (
+            len(template),
+            len(en),
+            ui_ratio,
+            ("-> %s" % out_path) if wrote else "(check 模式，未写文件)",
+        )
     )
     if args.check:
         if corpus_ratio is None:

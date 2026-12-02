@@ -28,7 +28,7 @@ def test_pack_complete():
     assert tw["插件市场"] == "外掛市場"
 
 
-def test_coverage_check_zh_tw(monkeypatch):
+def test_coverage_check_zh_tw(monkeypatch, tmp_path):
     import importlib.util
     import sys
 
@@ -38,6 +38,12 @@ def test_coverage_check_zh_tw(monkeypatch):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     monkeypatch.setenv("QINGCAO_LANG", "zh_CN")
+
+    # 审计附录 Q：测试必须写临时目录，不能改写仓库里的已跟踪报告
+    docs = os.path.join(ROOT, "docs", "i18n_coverage_report.md")
+    before = open(docs, "rb").read() if os.path.isfile(docs) else None
+    out = tmp_path / "i18n_coverage_report.md"
+
     old = sys.argv
     sys.argv = [
         "i18n_coverage.py",
@@ -47,9 +53,13 @@ def test_coverage_check_zh_tw(monkeypatch):
         "--lang",
         "zh_TW",
         "--out",
-        os.path.join(ROOT, "docs", "i18n_coverage_report.md"),
+        str(out),
     ]
     try:
         assert mod.main() == 0
     finally:
         sys.argv = old
+
+    assert out.is_file(), "未指定 --out 时应写到临时路径"
+    after = open(docs, "rb").read() if os.path.isfile(docs) else None
+    assert after == before, "测试不应改写 docs/i18n_coverage_report.md"

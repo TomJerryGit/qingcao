@@ -918,5 +918,18 @@ python tools/check_lock.py --require-hashes
 审计结论对同一组版本依然成立。同时把 `python tools/check_lock.py
 --require-hashes` 接进 `version-consistency` job —— 新增依赖忘补 hash 会红。
 
+---
+
+## 附录 Q：测试不再改写已跟踪的报告文件
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 每次跑全量测试，`docs/i18n_coverage_report.md` 都会被重新生成，工作区变脏（此前多轮手工还原） |
+| 根因 | `tests/test_v221_zh_tw.py` 以 `--out docs/i18n_coverage_report.md` 调用 `tools/i18n_coverage.py`，而该工具即使带 `--check` 也会写文件 |
+| 修复 | ① 测试改用 `tmp_path`，并断言仓库内报告的字节**未变**；② `i18n_coverage.py` 的 `--check` 在**未显式给 `--out`** 时不再写文件 |
+
+**验证**：i18n 相关 13 passed；测试前后 `docs/i18n_coverage_report.md` 的
+SHA256 完全一致；工作区保持干净。其余测试对 `docs/`、`locale/` 均为只读。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
