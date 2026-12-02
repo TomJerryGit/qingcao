@@ -972,5 +972,41 @@ git -C D:\QingCaoEditor rm --cached data/plugin_audit.json data/plugin_sandbox_r
 "不再打包 internal docs""spec 可迁移""winpty 收集"三项在真实构建中均生效。
 唯一未覆盖的是 Inno Setup 安装包环节（需在 CI 或装了 ISCC 的机器上验证）。
 
+### R.1 iss 生成逻辑的测试空白（已补）
+
+`build_installer.py` 第一步就检查 Inno Setup，找不到**直接退出**，因此
+`generate_version_iss()` 在没有 ISCC 的机器上从未被执行过；而
+`installer_version.iss` 又已不再入库 —— 生成逻辑一旦出错，只有到发版机器上才暴露。
+
+新增 `tests/test_build_installer_iss.py`（2 个用例）：
+
+- 生成内容必须带 `version.py` 的版本号与"自动生成、勿手动编辑"提示；
+- `installer.iss` 必须 `#include "installer_version.iss"`（防止回退成硬编码版本）。
+
+**验收运行**（当前 HEAD，新增用例之前）：**1541 passed / 5 skipped / 0 failed**
+（1546 节点）；新增 2 个用例单独通过，当前共 **1548** 节点。
+
+---
+
+## 附录 S：发布流水线的 Inno Setup 前置检查
+
+**事实**：`release.yml` 跑在 `[self-hosted, windows, x64]`，工作流里**从不安装**
+Inno Setup，只直接执行 `python build_installer.py`；该步骤原先带
+`continue-on-error: true`。
+
+**后果**（比单纯失败更糟）：runner 上没有 `ISCC.exe` 时，安装包步骤被跳过，
+Release 照常创建，直到最后 `Verify release assets` 因
+`release_verify.evaluate()` 要求 `QingCaoEditor_Setup_v<ver>.exe` 而报
+「缺少资产」—— 此时**线上已经存在一个没有安装包的 Release**。
+
+**修复**：
+
+- 新增 `Ensure Inno Setup` 步骤：检查三个标准安装路径与 `PATH`，缺失时直接抛出
+  `choco install innosetup -y` 的明确指引并中止；
+- 去掉安装包步骤的 `continue-on-error`，失败点从"发布之后"前移到"发布之前"。
+
+**runner 侧的一次性动作**（约 30 MB）：
+`choco install innosetup -y`（或 `winget install JRSoftware.InnoSetup`）。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

@@ -132,8 +132,26 @@ jobs:
           "ZIP=$zip`nSHA256=$hash" | Out-File $log -Append -Encoding utf8
           "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
 
-      - name: Build installer (optional)
-        continue-on-error: true
+      # 审计附录 S：runner 是自托管 Windows，工作流本身不安装 Inno Setup。
+      # 原先"Build installer"带 continue-on-error，缺 ISCC 时会**先发布一个
+      # 没有安装包的 Release**，直到最后 "Verify release assets" 才因缺资产失败。
+      # 这里提前检查，失败发生在发布之前。
+      - name: Ensure Inno Setup
+        shell: powershell
+        run: |
+          $candidates = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe",
+            "C:\Program Files (x86)\Inno Setup 5\ISCC.exe"
+          )
+          foreach ($c in $candidates) {
+            if (Test-Path $c) { Write-Host "ISCC found: $c"; exit 0 }
+          }
+          $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+          if ($cmd) { Write-Host "ISCC found: $($cmd.Source)"; exit 0 }
+          throw "未安装 Inno Setup。请在 runner 上执行: choco install innosetup -y（安装后重跑本 workflow）"
+
+      - name: Build installer
         shell: powershell
         run: python build_installer.py
 
