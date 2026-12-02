@@ -1047,5 +1047,43 @@ python build_installer.py                  → installer/QingCaoEditor_Setup_v2.
 `uninsdeletevalue` 改为 `uninsdeletekey` 即可（`.qc` 为本应用独占扩展名）。
 完整记录见 `docs/installer_verification.md` 的 v2.26.43 章节。
 
+---
+
+## 附录 T：把"失败必须响"变成机制
+
+前面三条建议如果只写在报告里，就会变成下一条"文档说全绿"的债务。因此全部转成可执行门禁：
+
+### T.1 容错必须写明原因与移除条件
+
+新增 `tools/check_workflow_gates.py`：扫描 `.github/workflows/*.yml`，每一处
+`continue-on-error: true` 都必须在注释中同时出现「原因」与「移除条件」。
+
+- 全仓 **9 处**容错点，逐条补齐说明（3 处历史"永远绿"已改为阻断或补注释）；
+- 工具接入 `version-consistency` job，缺注释即红；
+- `--list` 可随时审计现状（9/9 已注明）。
+
+### T.2 Ubuntu 全量测试转阻断
+
+`lint.yml` 的 `test` job 去掉 job 级 `continue-on-error`，并引入
+**已知失败登记表** `tests/linux_known_failures.txt`：
+
+- 每行一个 pytest nodeid，必须在上方注释写明"为什么是平台差异而非缺陷"；
+- 清单**只允许缩小**，新增条目需在 PR 说明；
+- 失败时上传 `linux-tests.xml`（JUnit），便于定位。
+
+**预期**：首次运行可能变红 —— 这正是目的（Windows 的绿不再掩盖 Linux 的问题）。
+处理方式：把失败 nodeid 连同原因补进登记表，或直接修复。
+
+### T.3 发版前只信机器
+
+`release.yml` 的检查链补全为：
+
+```
+Ensure Inno Setup → Ensure signing key → Build installer → Release → Verify release assets
+```
+
+`Ensure signing key` 在任何构建动作之前检查 `QINGCAO_PLUGIN_SIGN_KEY`，
+避免"跑完几分钟构建才发现缺密钥"；末端的资产校验（含 SHA256 下载比对）保持不变。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

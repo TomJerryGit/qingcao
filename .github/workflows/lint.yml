@@ -56,6 +56,10 @@ jobs:
       # 否则"可复现安装"只是一句口号（新增依赖忘补 hash 会在这里红）。
       - name: Check dependency lock (hashes required)
         run: python tools/check_lock.py --require-hashes
+      # 附录 T：任何 continue-on-error 都必须写明原因与移除条件，
+      # 否则"失败必须响"就只是一句口号。
+      - name: Check workflow gate discipline
+        run: python tools/check_workflow_gates.py
 
   translations:
     runs-on: ubuntu-latest
@@ -70,13 +74,11 @@ jobs:
         run: python tools/compile_locale.py --check
 
   test:
-    # 跨平台完整测试由 Windows Test 工作流把关；Ubuntu 全量测试作为参考（已知平台差异用例）
+    # 平台门禁（审计附录 T）：Ubuntu 全量测试已改为**阻断**。
+    # 已知跨平台差异用例必须登记到 tests/linux_known_failures.txt（逐条写原因），
+    # 该清单只允许缩小；新增条目需要在 PR 里说明，避免"绿在 Windows、烂在 Linux"。
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # 技术债（v2.19）：Ubuntu offscreen 与 Windows 目标平台存在历史差异，
-    # 该任务暂不阻断合并；主门禁为自托管 Windows test.yml 全量测试。
-    # 跟踪项：逐批修复 Linux 失败后移除 continue-on-error。
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -97,7 +99,24 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           PYTEST_QT_API: pyqt5
-        run: xvfb-run -a python -m pytest tests -q
+        run: |
+          # 已知跨平台差异用例（每行一个 nodeid，注释行会被忽略）
+          DESELECTS="$(sed '/^[[:space:]]*#/d;/^[[:space:]]*$/d' tests/linux_known_failures.txt | sed 's|^|--deselect=|' | tr '\n' ' ')"
+          echo "deselect: ${DESELECTS:-<none>}"
+          xvfb-run -a python -m pytest tests -q --junitxml=linux-tests.xml $DESELECTS
+
+      - name: Upload test report
+        # 原因：仅上传诊断报告，测试结论已由上一步退出码决定；
+        #       上传失败不应掩盖或改写测试结果。
+        # 移除条件：GitHub 提供 artifact 失败不影响 job 结论的统一开关后删除。
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-test-report
+          path: linux-tests.xml
+          retention-days: 7
+          if-no-files-found: warn
 
   # 审计 P：Ubuntu 全量测试因平台差异保留 continue-on-error，但**导入/收集
   # 阶段的错误不允许被掩盖** —— 那类失败说明代码在 Linux 上根本跑不起来

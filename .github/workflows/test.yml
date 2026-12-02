@@ -1,4 +1,4 @@
-﻿name: Test
+name: Test
 
 # Self-hosted CI (GitHub-hosted minutes exhausted).
 # No external actions: SSH checkout + local Python.
@@ -158,7 +158,8 @@ jobs:
           if ($rc -ne 0) { throw "tests failed: rc=$rc" }
 
       - name: Flaky breadcrumb report
-        # 观察项：flaky 频率用于趋势跟踪，不阻塞测试/发布门禁
+        # 原因：flaky 频率仅用于趋势跟踪，不参与测试/发布门禁判定。
+        # 移除条件：flaky 率稳定（连续 30 天无新增）后删除该观察步骤。
         continue-on-error: true
         if: always()
         shell: powershell

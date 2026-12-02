@@ -38,6 +38,9 @@ jobs:
         run: python tools/run_tests_sharded.py --shards 3 --retries 1 --parallel
 
       - name: Upload shard logs
+        # 原因：仅上传诊断日志，测试结论已由上一步退出码决定；
+        #       上传失败不应掩盖或改写测试结果。
+        # 移除条件：GitHub 提供 artifact 失败不影响 job 结论的统一开关后删除。
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4

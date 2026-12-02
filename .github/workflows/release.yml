@@ -142,6 +142,19 @@ jobs:
         # winget 的 per-user 路径 %LOCALAPPDATA%\Programs\Inno Setup 6）。
         run: python build_installer.py --check
 
+      # 审计附录 T：签名是发布硬要求（发布脚本带 QINGCAO_REQUIRE_SIGNING=1），
+      # 但原实现要等到最后一步 publish 才因缺密钥失败 —— 此时构建已全部做完。
+      # 这里提前校验，失败发生在任何构建动作之前。
+      - name: Ensure signing key
+        shell: powershell
+        env:
+          QINGCAO_PLUGIN_SIGN_KEY: ${{ secrets.QINGCAO_PLUGIN_SIGN_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:QINGCAO_PLUGIN_SIGN_KEY)) {
+            throw "缺少 QINGCAO_PLUGIN_SIGN_KEY：发布强制签名（QINGCAO_REQUIRE_SIGNING=1），请先在仓库 Secrets 中配置"
+          }
+          Write-Host "signing key present (length=$($env:QINGCAO_PLUGIN_SIGN_KEY.Length))"
+
       - name: Build installer
         shell: powershell
         run: python build_installer.py

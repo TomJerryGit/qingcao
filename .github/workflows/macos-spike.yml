@@ -30,23 +30,31 @@ jobs:
           uname -a
           python -c "import PyQt5.QtCore as c; from PyQt5 import Qsci; print('Qt', c.QT_VERSION_STR, 'QScintilla', Qsci.QSCINTILLA_VERSION_STR)" || true
       - name: Offscreen subset (advisory)
+        # 原因：macOS 仅为探索性 spike，依赖与 Qt 行为未验证，不作为合并门禁。
+        # 移除条件：macOS 转为正式支持平台（进入 release 矩阵）时删除本容错。
         continue-on-error: true
         run: |
           set -o pipefail
           python -m pytest tests/test_v224_architecture_split.py tests/test_v225_key_rotation.py tests/test_v225_perf_dashboard.py tests/test_v225_terminal_screen.py tests/test_v225_discoverability.py -q --timeout=120 2>&1 | tee macos_spike.log
       - name: POSIX PTY check
+        # 原因：pty 在 macOS 上的行为未验证，属 spike 观察项。
+        # 移除条件：macOS 转为正式支持平台时删除本容错。
         continue-on-error: true
         run: python tools/verify_terminal_posix.py 2>&1 | tee -a macos_spike.log
 
       - name: Install PyInstaller
         run: pip install pyinstaller
       - name: Build .app (advisory)
+        # 原因：.app 打包产物未纳入任何发布流程，仅验证可行性。
+        # 移除条件：macOS 安装包进入发布流程时删除本容错。
         continue-on-error: true
         run: |
           python build_macos.py 2>&1 | tee -a macos_spike.log || true
           ls -d dist/*.app 2>/dev/null && echo "APP_OK" | tee -a macos_spike.log || echo "APP_MISSING" | tee -a macos_spike.log
 
       - name: App smoke (offscreen)
+        # 原因：托管 macOS runner 无 GUI 会话，离屏启动结果仅供参考。
+        # 移除条件：macOS 建立带 GUI 的自托管 runner 后删除本容错。
         continue-on-error: true
         env:
           QT_QPA_PLATFORM: offscreen
