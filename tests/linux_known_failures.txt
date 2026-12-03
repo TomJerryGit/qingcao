@@ -8,5 +8,10 @@
 #
 # 用法：lint.yml 的 test job 会把这里的每行转成 pytest --deselect 参数。
 #
-# 当前为空：Ubuntu 全量测试已转为阻断门禁。若首次运行失败，
-# 请把失败 nodeid 连同原因补到这里（或直接修复）。
+# 当前条目（1）：
+
+# 原因：RunConsolePanel.run_batch 硬编码 `cmd.exe /c <批处理>`，core/java_runner
+#       build_batch 也只生成 Windows .bat；内嵌 Java 控制台在 Linux 上属功能未移植，
+#       不是回归。
+# 移除条件：run_batch 支持 POSIX shell（且 java_runner 生成 .sh）后删除本行。
+tests/test_v226_java_run_console.py::test_run_java_in_console

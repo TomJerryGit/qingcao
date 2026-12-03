@@ -173,7 +173,39 @@ def instance_settings_dir(base_dir: str, pid: int, new_window: bool) -> str:
 
 
 def instance_pid_alive(pid: int) -> bool:
-    """判断进程是否存活（Windows 安全实现，不用 os.kill）"""
+    """判断进程是否存活
+
+    Windows 用 `OpenProcess`（不用 os.kill，避免向目标进程发信号）；
+    POSIX 用 `psutil.pid_exists`，不可用时退回 `os.kill(pid, 0)`。
+
+    审计附录 T：原实现只有 ctypes.windll 一条路径，在 Linux 上必然抛异常并
+    被兜底成"存活"——导致僵尸实例目录永远不会被清理。
+    """
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+
+    if os.name != "nt":
+        try:
+            import psutil
+
+            return bool(psutil.pid_exists(pid))
+        except Exception:
+            pass
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # 进程存在但属于其他用户
+            return True
+        except Exception:
+            return False
+
     try:
         import ctypes
 

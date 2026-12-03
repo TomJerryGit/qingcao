@@ -25,6 +25,15 @@ _ABS_PATH_RE = re.compile(
 )
 
 
+def _portable_basename(path) -> str:
+    """取文件名，Windows 反斜杠与 POSIX 正斜杠都支持
+
+    `os.path.basename` 只认当前平台的分隔符：在 Linux 上处理
+    `D:\\Users\\alice\\x.py` 会原样返回整串 —— 崩溃报告外发时会泄漏用户目录。
+    """
+    return os.path.basename(str(path).replace("\\", "/"))
+
+
 def sanitize_paths(text: str) -> str:
     """把绝对路径替换成 `…/<文件名>`，只用于**对外发送**的内容。
 
@@ -178,8 +187,7 @@ class CrashReporter:
                 sanitize_paths(ctx.get('traceback', '')),
                 ctx.get('open_file_count', 0),
                 "\n".join(
-                    "- " + os.path.basename(str(f))
-                    for f in ctx.get('open_files', [])[:10]
+                    "- " + _portable_basename(f) for f in ctx.get('open_files', [])[:10]
                 ),
                 ", ".join(ctx.get('plugins', [])) or "(无)",
             )

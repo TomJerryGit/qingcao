@@ -334,10 +334,18 @@ class TestPerFileSessions:
         return d
 
     def test_session_key_normalises_path_case(self):
+        import sys
+
+        import pytest
+
         from plugins.ai_assistant import AIResultDialog
 
-        # Windows 下同一文件的不同大小写写法必须归到同一会话，
-        # 否则同会话片段会被误判成"别的会话"而丢进后台缓冲
+        # 大小写不敏感的文件系统（Windows/macOS）上，同一文件的不同大小写写法
+        # 必须归到同一会话，否则同会话片段会被误判成"别的会话"而丢进后台缓冲。
+        # Linux 是大小写敏感文件系统，两个路径本就是不同文件，故跳过。
+        if sys.platform.startswith("linux"):
+            pytest.skip("大小写敏感文件系统：不同大小写是不同文件")
+
         assert AIResultDialog.session_key(r"D:\P\A.py") == AIResultDialog.session_key(r"d:\p\a.py")
 
     def test_session_key_for_unsaved(self):

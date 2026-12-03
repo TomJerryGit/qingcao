@@ -1076,6 +1076,20 @@ python build_installer.py                  → installer/QingCaoEditor_Setup_v2.
 **预期**：首次运行可能变红 —— 这正是目的（Windows 的绿不再掩盖 Linux 的问题）。
 处理方式：把失败 nodeid 连同原因补进登记表，或直接修复。
 
+**首次运行结果**（提交 `512f61b`）：7 个失败用例，已全部归类：
+
+| 失败用例 | 判定 | 处理 |
+|---|---|---|
+| `test_v226_crash_report::test_github_issue_url_sanitizes_absolute_paths` | **真缺陷**：`build_github_url` 用 `os.path.basename` 处理 `open_files`，Linux 上反斜杠不被切分 → 外发 URL 泄漏用户目录 | 修代码：加 `_portable_basename()` |
+| `test_multi_instance::test_count_alive_instance_dirs` / `test_cleanup_stale_instance_dirs` | **真缺陷**：`instance_pid_alive` 只有 `ctypes.windll` 一条路径，Linux 上异常被兜底成"存活" → 僵尸实例目录永不清理、数量统计恒偏大 | 修代码：POSIX 用 `psutil.pid_exists` / `os.kill(pid,0)` |
+| `test_lsp_wiring::test_definition_result_jumps_in_same_file` | **测试自身构造错误**：手拼 `"file:///" + POSIX 路径` 得到 `file:////home/...`，与当前文件不相等 → 跳转被误判成"另一个文件" | 修测试：改用 `LspClient.path_to_uri()` |
+| `test_lsp_did_open::test_path_to_uri_windows_shape` | Windows 路径形状语义 | `skipif` 非 Windows |
+| `test_ai_enhancements::test_session_key_normalises_path_case` | 大小写不敏感文件系统语义（Windows/macOS） | `skipif` Linux |
+| `test_v226_java_run_console::test_run_java_in_console` | **平台限制**：`run_batch` 硬编码 `cmd.exe /c`，`build_batch` 只生成 `.bat` | 登记表条目（含移除条件） |
+
+结果：**7 个红灯 → 2 个真实缺陷被修 + 1 个测试修正 + 2 个平台语义跳过 + 1 个登记**。
+这正是"红灯必须暴露真实信息"的价值：Windows 上全绿的套件，在 Linux 上藏了两个真实缺陷。
+
 ### T.3 发版前只信机器
 
 `release.yml` 的检查链补全为：

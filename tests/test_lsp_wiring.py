@@ -424,12 +424,18 @@ class TestGotoDefinition:
         target_text = "def foo():\n    pass\n\nfoo()\n"
         proxy, sc, doc = make_proxy(None)
         sc.setText(target_text)
-        doc.meta.filepath = os.path.abspath("demo.py")
+        path = os.path.abspath("demo.py")
+        doc.meta.filepath = path
+
+        # 用客户端自己的编码器构造 URI：手拼 "file:///" + POSIX 绝对路径
+        # 会得到 file:////home/...（四个斜杠），Linux 上 uri_to_path 回来后
+        # 与当前文件不相等，跳转被误判成"另一个文件"（审计附录 T）。
+        from core.lsp_client import LspClient
 
         proxy._on_lsp_definition(
             [
                 {
-                    "uri": "file:///" + os.path.abspath("demo.py").replace("\\", "/"),
+                    "uri": LspClient.path_to_uri(path),
                     "range": {"start": {"line": 3, "character": 0}},
                 }
             ]

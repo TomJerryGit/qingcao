@@ -79,6 +79,14 @@ class TestUriAndLanguage:
     """URI 生成与 languageId 推断"""
 
     def test_path_to_uri_windows_shape(self):
+        """Windows 盘符路径 → file:///（该形状只在 Windows 上有意义）"""
+        import sys
+
+        import pytest
+
+        if sys.platform != "win32":
+            pytest.skip("Windows 路径形状：POSIX 下 path_to_uri 对反斜杠不做归一")
+
         from core.lsp_client import LspClient
 
         uri = LspClient.path_to_uri(r"D:\proj\a.py")
