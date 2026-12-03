@@ -153,10 +153,20 @@ jobs:
         env:
           QINGCAO_PLUGIN_SIGN_KEY: ${{ secrets.QINGCAO_PLUGIN_SIGN_KEY }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:QINGCAO_PLUGIN_SIGN_KEY)) {
-            throw "缺少 QINGCAO_PLUGIN_SIGN_KEY：发布强制签名（QINGCAO_REQUIRE_SIGNING=1），请先在仓库 Secrets 中配置"
+          # 自托管 runner 兜底（审计附录 T.5）：GitHub Secret 偶尔取不到值，
+          # 允许把私钥放在 runner 本地文件里（仓库外、不入库）。
+          $key = $env:QINGCAO_PLUGIN_SIGN_KEY
+          $file = "D:\actions-runner\qingcao_plugin_sign.key"
+          if ([string]::IsNullOrWhiteSpace($key) -and (Test-Path $file)) {
+            $key = (Get-Content $file -Raw).Trim()
+            Write-Host "signing key: 使用 runner 本地文件 $file"
           }
-          Write-Host "signing key present (length=$($env:QINGCAO_PLUGIN_SIGN_KEY.Length))"
+          if ([string]::IsNullOrWhiteSpace($key)) {
+            throw "缺少签名私钥：请设置仓库 Secret QINGCAO_PLUGIN_SIGN_KEY，或在 runner 放置 $file"
+          }
+          Write-Host "signing key present (length=$($key.Length))"
+          Write-Host "::add-mask::$key"
+          "QINGCAO_PLUGIN_SIGN_KEY=$key" | Out-File $env:GITHUB_ENV -Encoding ascii -Append
 
       - name: Build installer
         shell: powershell
@@ -166,7 +176,9 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-          QINGCAO_PLUGIN_SIGN_KEY: ${{ secrets.QINGCAO_PLUGIN_SIGN_KEY }}
+          # 签名私钥由上一步写入 GITHUB_ENV（Secret 优先，其次 runner 本地文件）。
+          # 这里不要再写 `QINGCAO_PLUGIN_SIGN_KEY: ${{ secrets... }}`：
+          # Secret 为空时会覆盖掉上一步的值。
           # 强制签名：密钥缺失/签名失败/验签自检失败一律中止发布
           QINGCAO_REQUIRE_SIGNING: "1"
         run: |

@@ -1147,5 +1147,21 @@ AssertionError: 未弹出 Git 状态
 > 说明：隔离机制本身有 `reasons` 字段记录原因，与「失败必须响」的纪律一致 ——
 > 被跳过的用例必须有据可查、可移除。
 
+### T.5 签名密钥读不到（Secret 已存在但为空）
+
+第五次运行：`Run tests` 9 分钟通过、构建/打包/ISCC 全绿，**仍卡在 `Ensure signing key`**。
+仓库 Secret `QINGCAO_PLUGIN_SIGN_KEY` 在页面上确实存在（14:47 创建，早于 16:25 的运行），
+工作流映射写法也正确（`${{ secrets.QINGCAO_PLUGIN_SIGN_KEY }}`），但 job 里读到空值。
+
+为不阻塞发版，同时**不放弃强制签名**：
+
+- `Ensure signing key` 增加自托管 runner 的**本地文件兜底**：
+  `D:\actions-runner\qingcao_plugin_sign.key`（仓库外、不入库），Secret 仍然优先；
+- 取到密钥后 `::add-mask::` 掩码并写入 `GITHUB_ENV`；
+- `Release (Python)` 不再重复声明 `QINGCAO_PLUGIN_SIGN_KEY: secrets.*` ——
+  空 Secret 会覆盖上一步写入的值（这正是本次失败的隐藏原因之一）。
+
+移除条件：确认 GitHub Secret 能正常传值后，可删除本地文件兜底分支。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
