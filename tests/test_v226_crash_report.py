@@ -54,3 +54,17 @@ def test_github_issue_url_sanitizes_absolute_paths():
     decoded = urllib.parse.unquote_plus(url)
     assert "alice" not in decoded, "外发 URL 泄漏了用户目录"
     assert "main.py" in decoded and "secret.py" in decoded
+
+
+def test_portable_basename_handles_both_separators():
+    """反斜杠路径在 POSIX 上也必须能切出文件名（审计附录 T.2）
+
+    `os.path.basename` 只认当前平台分隔符：Linux 上处理 Windows 反斜杠路径
+    会原样返回整串，外发 URL 就会泄漏用户目录。
+    """
+    from core.crash_reporter import _portable_basename
+
+    assert _portable_basename(r"D:\Users\alice\a.py") == "a.py"
+    assert _portable_basename("/home/alice/a.py") == "a.py"
+    assert _portable_basename("alice.py") == "alice.py"
+    assert _portable_basename("") == ""

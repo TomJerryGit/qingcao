@@ -1090,6 +1090,11 @@ python build_installer.py                  → installer/QingCaoEditor_Setup_v2.
 结果：**7 个红灯 → 2 个真实缺陷被修 + 1 个测试修正 + 2 个平台语义跳过 + 1 个登记**。
 这正是"红灯必须暴露真实信息"的价值：Windows 上全绿的套件，在 Linux 上藏了两个真实缺陷。
 
+**修复后第二轮**（提交 `9f9853e`）：`Lint & Test` **success** —— Ubuntu 全量测试
+作为阻断门禁首次以真实通过状态变绿。为防回归，另外补了两个**跨平台**用例
+（`_portable_basename` 双向分隔符、`instance_pid_alive` 的存活/无效 PID 语义），
+它们在 Windows 上也会执行，等于把 Linux 才暴露的问题钉在日常测试里。
+
 ### T.3 发版前只信机器
 
 `release.yml` 的检查链补全为：

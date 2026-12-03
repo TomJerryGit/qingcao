@@ -95,3 +95,19 @@ def test_single_instance_focus_wired():
     assert "try_focus_existing" in main_src
     assert "MAX_NEW_WINDOW_INSTANCES" in main_src
     assert "_on_focus_requested" in win_src
+
+
+def test_instance_pid_alive_is_cross_platform():
+    """存活判定必须跨平台可用（审计附录 T.2）
+
+    原实现只有 ctypes.windll 一条路径：Linux 上抛异常后被兜底成"存活"，
+    僵尸实例目录永远不会被清理。这里在**所有平台**都断言同一组语义。
+    """
+    import os
+
+    from app.main_helpers import instance_pid_alive
+
+    assert instance_pid_alive(os.getpid()) is True
+    assert instance_pid_alive(999999) is False
+    assert instance_pid_alive(-1) is False
+    assert instance_pid_alive(0) is False
