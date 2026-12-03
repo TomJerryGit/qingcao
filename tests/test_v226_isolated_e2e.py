@@ -102,7 +102,7 @@ def test_isolated_python_debugger_e2e(qapp, tmp_path, monkeypatch):
         start = next((a for a in host.api.menus.values() if a.text() == "调试当前文件"), None)
         assert start is not None, [a.text() for a in host.api.menus.values()]
         start.trigger()
-        deadline = time.time() + 15
+        deadline = time.time() + 20
         while time.time() < deadline and service.session is None:
             qapp.processEvents()
             time.sleep(0.02)
@@ -110,7 +110,9 @@ def test_isolated_python_debugger_e2e(qapp, tmp_path, monkeypatch):
         stop = next((a for a in host.api.menus.values() if a.text() == "终止调试"), None)
         assert stop is not None
         stop.trigger()
-        deadline = time.time() + 10
+        # 等待窗口要大于子进程请求超时（15s）：串行复跑/负载高时 stop 往返更慢，
+        # 旧的 10s 窗口会先于回调完成判失败（审计附录 T.4）。
+        deadline = time.time() + 20
         while time.time() < deadline and service.session is not None:
             qapp.processEvents()
             time.sleep(0.02)

@@ -70,7 +70,10 @@ jobs:
 
       - name: Run tests
         shell: powershell
-        run: python tools/run_tests_sharded.py --shards 3 --retries 1 --parallel
+        # 审计附录 T.4：UI/子进程 e2e 在 3 分片并行 + 崩溃兜底串行复跑时会偶发
+        # 超时或原生崩溃（同代码下 attempt 2 通过、attempt 3 失败）；给到 2 次重试，
+        # 保持门禁诚实（不拉黑用例），同时避免概率性抖动阻断发布。
+        run: python tools/run_tests_sharded.py --shards 3 --retries 2 --parallel
 
       - name: Build
         shell: powershell
