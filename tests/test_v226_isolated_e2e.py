@@ -73,7 +73,10 @@ def test_isolated_git_deep_menu_e2e(qapp, monkeypatch):
         action = next((a for a in host.api.menus.values() if a.text() == "查看状态"), None)
         assert action is not None, [a.text() for a in host.api.menus.values()]
         action.trigger()
-        assert _pump(qapp, lambda: bool(captured.get("msg"))), "未弹出 Git 状态"
+        # 等待窗口必须大于 supervisor 的子进程请求超时（15s）：
+        # 发布流水线 3 分片并行时，子进程往返可能超过 5s，旧窗口会误报失败
+        # （审计附录 T.3）。
+        assert _pump(qapp, lambda: bool(captured.get("msg")), timeout_ms=20000), "未弹出 Git 状态"
         assert "分支" in str(captured["msg"]) or "无变更" in str(captured["msg"])
     finally:
         host.stop_all()

@@ -1106,5 +1106,25 @@ Ensure Inno Setup → Ensure signing key → Build installer → Release → Ver
 `Ensure signing key` 在任何构建动作之前检查 `QINGCAO_PLUGIN_SIGN_KEY`，
 避免"跑完几分钟构建才发现缺密钥"；末端的资产校验（含 SHA256 下载比对）保持不变。
 
+### T.3 发布流水线首跑的失败归因（v2.26.44）
+
+第一次跑 Release（缺签名密钥）在 `Ensure signing key` 之前全部通过；补上密钥后第二次
+跑到 `Run tests` 失败，日志（runner 本机 `data/test_shards/`）：
+
+```
+FAILED tests/test_v226_isolated_e2e.py::test_isolated_git_deep_menu_e2e
+AssertionError: 未弹出 Git 状态
+```
+
+排查：
+
+- 该用例的等待窗口是 `_pump(..., timeout_ms=5000)`；
+- 而隔离插件子进程请求超时为 **15s**（`PluginProcess(timeout=15)`）；
+- 3 分片并行时子进程往返超过 5s 即被判失败 —— 测试对负载敏感，不是产品超时问题；
+- 期间曾尝试按线程区分 `invoke_callback` 超时（GUI 2s / 后台 15s），确认与本路径无关后**已还原**，不保留推测性改动。
+
+修复：该用例等待窗口 5s → **20s**（大于 15s 子进程超时），生产超时保持不变。
+本地连跑 5 次通过。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
