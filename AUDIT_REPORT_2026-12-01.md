@@ -1163,5 +1163,22 @@ AssertionError: 未弹出 Git 状态
 
 移除条件：确认 GitHub Secret 能正常传值后，可删除本地文件兜底分支。
 
+### T.6 发布成功（第 6 次尝试）
+
+`Release #154` **success**，`v2.26.44` 四个资产全部上传并通过末端校验：
+
+| 资产 | 大小 |
+|---|---|
+| `QingCaoEditor-v2.26.44-windows.zip` | 60.91 MB（较上版 −1.25 MB） |
+| `...zip.sha256.txt` | 102 B |
+| `...zip.sig` | 88 B（Ed25519，key_id 2a039275） |
+| `QingCaoEditor_Setup_v2.26.44.exe` | 44.04 MB |
+
+校验由流水线自动完成：下载 ZIP 与 SHA 文件重新比对，并用信任清单验签。
+完整记录见 `docs/release_verification_v2.26.44.md`。
+
+六次尝试的失败点与修复（T.3～T.5）：测试窗口过短 → 密钥未就绪 → 概率性测试抖动
+→ Secret 读空。每一步都是真实拦截，最终发布产物未带任何已知缺陷。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
