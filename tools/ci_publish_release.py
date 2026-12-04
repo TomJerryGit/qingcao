@@ -70,12 +70,12 @@ def asset_paths(version: str):
     return zip_path, zip_path + ".sha256.txt"
 
 
-def build_payload(tag: str, body: str) -> dict:
+def build_payload(tag: str, body: str, draft: bool = False) -> dict:
     return {
         "tag_name": tag,
         "name": "QingCaoEditor %s" % tag,
         "body": body,
-        "draft": False,
+        "draft": bool(draft),
         "prerelease": False,
     }
 
@@ -343,11 +343,16 @@ def main():
     if summary:
         body += "\n\n## 变更摘要（自动生成）\n\n" + summary + "\n"
     payload = json.dumps(build_payload(tag, body), ensure_ascii=False).encode("utf-8")
+    # 审计 Z-3：先建草稿，资产全部上传并校验后再发布。
+    # 旧实现直接建已发布 Release，上传一失败就留下一个空 Release（v2.26.46 实际发生过）。
+    draft_payload = json.dumps(build_payload(tag, body, draft=True), ensure_ascii=False).encode(
+        "utf-8"
+    )
     base = "%s/repos/%s" % (API, repo)
     status, rel = api_request("GET", "%s/releases/tags/%s" % (base, tag), token)
     if status == 404:
-        status, rel = api_request("POST", "%s/releases" % base, token, data=payload)
-        print("[release] 已创建 Release")
+        status, rel = api_request("POST", "%s/releases" % base, token, data=draft_payload)
+        print("[release] 已创建草稿 Release（资产上传后才对外发布）")
     else:
         status, rel = api_request(
             "PATCH", "%s/releases/%s" % (base, rel["id"]), token, data=payload
@@ -371,6 +376,15 @@ def main():
     missing = [n for n in needed if n not in names]
     if missing:
         raise SystemExit("[release] Release 缺少资产: %s" % missing)
+    # 资产齐全后才把草稿发布出去（审计 Z-3）
+    if rel2.get("draft"):
+        api_request(
+            "PATCH",
+            "%s/releases/%s" % (base, rel_id),
+            token,
+            data=json.dumps({"draft": False}, ensure_ascii=False).encode("utf-8"),
+        )
+        print("[release] 草稿已发布")
     print("[release] RELEASE_OK %s assets=%s" % (tag, ",".join(sorted(names))))
     return 0
 
