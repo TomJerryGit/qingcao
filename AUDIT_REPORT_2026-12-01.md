@@ -1271,5 +1271,47 @@ ruff format --check tools tests → 459 files already formatted
 python tools/check_version.py → 2.26.45 全部一致
 ```
 
+---
+
+## 附录 W：v2.26.45 发布流程的两处自托管 runner 坑
+
+### W.1 现象
+
+- 首次运行在任务启动阶段失败（steps 为空）：runner 与 GitHub 的 Broker 连接被中断
+  （`SocketException (995)`），属瞬时网络问题；
+- 重跑后失败于 `Version consistency`：
+
+```
+[check_version] 权威版本: 2.26.45 (version.py)
+  - installer_version.iss MyAppVersion = '2.26.44', 应为 '2.26.45'
+```
+
+### W.2 根因
+
+`installer_version.iss` 是 `build_installer.py` 生成的构建产物并被 git 忽略。
+发布流水线的 `Checkout (SSH)` 是自定义脚本，用 `git reset --hard` 同步代码 ——
+它**不会删除被忽略的文件**，于是上一次 v2.26.44 构建留下的旧版本号文件一直留在
+runner 工作区，版本校验读到旧值即判失败。
+
+同类隐患：`dist/*.zip` 与 `installer/*.exe` 同样残留，而 `ci_publish_release.py`
+的 `ensure_package()` 在 ZIP 已存在时会**直接复用**，极端情况下会发布旧产物。
+
+### W.3 修复
+
+| 位置 | 改动 |
+|---|---|
+| `Checkout (SSH)` | reset 后删除 `installer_version.iss`、`dist/QingCaoEditor-v*-windows.zip*`、`installer/QingCaoEditor_Setup_v*.exe` |
+| `Version consistency` | 先用当前 `version.py` 调用 `build_installer.generate_version_iss()` 重建，再跑 `check_version` |
+| 测试 | `tests/test_v225_release_gate.py::test_release_workflow_cleans_stale_generated_files` 锁定这两个动作 |
+
+### W.4 验证
+
+```
+# 本地模拟残留：把生成文件写回 2.26.44
+python -c "import build_installer as b; print(b.generate_version_iss())"  → True
+python -m tools.check_version                                        → 全部一致 OK
+pytest tests/test_v225_release_gate.py                              → 7 passed
+```
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

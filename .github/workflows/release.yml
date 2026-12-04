@@ -38,6 +38,11 @@ jobs:
           $out = & $git -C $dir reset --hard $env:GITHUB_SHA 2>&1
           "reset_rc=$LASTEXITCODE" | Out-File $log -Append -Encoding utf8
           if ($LASTEXITCODE -ne 0) { throw "git reset failed" }
+          # 审计 W-1：reset --hard 不清 gitignored 的构建产物；旧版本号文件会让
+          # 版本校验误判，旧 ZIP/安装包会被 ensure_package 复用。这里统一清掉。
+          Remove-Item "$dir\installer_version.iss" -Force -ErrorAction SilentlyContinue
+          Remove-Item "$dir\dist\QingCaoEditor-v*-windows.zip*" -Force -ErrorAction SilentlyContinue
+          Remove-Item "$dir\installer\QingCaoEditor_Setup_v*.exe" -Force -ErrorAction SilentlyContinue
           "CHECKOUT_OK" | Out-File $log -Append -Encoding utf8
 
       - name: Install dependencies
@@ -56,7 +61,13 @@ jobs:
 
       - name: Version consistency
         shell: powershell
-        run: python -m tools.check_version
+        # 审计 W-1：installer_version.iss 是构建生成文件且被 git 忽略，
+        # 自托管 checkout 用 `git reset --hard`（不清 ignored 文件），
+        # 上一次构建的旧版本号会残留下来，导致发布在这里误判失败。
+        # 先用当前 version.py 重新生成，再做一致性校验。
+        run: |
+          python -c "import build_installer as b; raise SystemExit(0 if b.generate_version_iss() else 1)"
+          python -m tools.check_version
 
       - name: Lint
         shell: powershell

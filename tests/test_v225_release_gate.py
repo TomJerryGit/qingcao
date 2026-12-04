@@ -47,6 +47,18 @@ def test_release_workflow_is_self_contained():
     assert "release_verify.py" in text
 
 
+def test_release_workflow_cleans_stale_generated_files():
+    """审计 W-1：自托管 runner 的 reset --hard 不清 gitignored 生成物。
+
+    旧 installer_version.iss 会让版本校验误判；旧 ZIP 会被 ensure_package 复用。
+    """
+    text = open(os.path.join(ROOT, ".github", "workflows", "release.yml"), encoding="utf-8").read()
+    assert "installer_version.iss" in text
+    assert "generate_version_iss" in text
+    assert "QingCaoEditor-v*-windows.zip*" in text
+    assert "QingCaoEditor_Setup_v*.exe" in text
+
+
 def test_fallback_alternative_success(monkeypatch):
     mod = _load()
     runs = {
