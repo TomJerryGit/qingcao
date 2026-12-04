@@ -3,6 +3,19 @@
 """AI 配置对话框（v2.24 拆出）。"""
 
 from .ai_common import *  # noqa: F401,F403,F405
+from .ai_detect import detect_config
+
+
+class _DetectThread(QThread):
+    """后台探测本机服务与环境变量，避免阻塞配置对话框。"""
+
+    done = pyqtSignal(object)
+
+    def run(self):
+        try:
+            self.done.emit(detect_config())
+        except Exception as e:  # noqa: BLE001 - 探测失败只提示，不影响手工配置
+            self.done.emit({"error": str(e)})
 
 
 def persist_api_key(api_key: str) -> bool:
@@ -71,7 +84,17 @@ class AIConfigDialog(QDialog):
             self._add_fallback_providers()
 
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
-        form.addRow("提供商:", self.provider_combo)
+        provider_row = QHBoxLayout()
+        provider_row.addWidget(self.provider_combo, 1)
+        self.detect_btn = QPushButton("🔍 自动识别")
+        self.detect_btn.setToolTip(
+            "自动探测本机 AI 服务（Ollama / LM Studio / vLLM / LocalAI）\n"
+            "以及环境变量里的云端 Key（OPENAI_API_KEY 等）。\n"
+            "识别结果只填充表单，仍然可以手工修改。"
+        )
+        self.detect_btn.clicked.connect(self._on_detect)
+        provider_row.addWidget(self.detect_btn)
+        form.addRow("提供商:", provider_row)
 
         # API Key
         self.api_key_edit = QLineEdit()
@@ -97,6 +120,13 @@ class AIConfigDialog(QDialog):
         self.ollama_hint.setStyleSheet("color: #4ec9b0; font-size: 11px; padding: 4px 0;")
         self.ollama_hint.setVisible(False)
         layout.addWidget(self.ollama_hint)
+
+        # 自动识别结果提示（识别后显示，说明探测到了什么）
+        self.detect_hint = QLabel("")
+        self.detect_hint.setWordWrap(True)
+        self.detect_hint.setStyleSheet("color: #9cdcfe; font-size: 11px; padding: 4px 0;")
+        self.detect_hint.setVisible(False)
+        layout.addWidget(self.detect_hint)
 
         # 结果缓存开关
         self.cache_check = QCheckBox("复用结果缓存（相同代码 + 相同动作不重复请求）")
@@ -358,6 +388,75 @@ class AIConfigDialog(QDialog):
             )
         except Exception as e:
             return fallback, "⚠️ 查询 Ollama 失败：%s" % e
+
+    # ---------- 自动识别（只填表，手工配置始终可用） ----------
+    def _on_detect(self):
+        """后台探测本机服务与环境变量 Key"""
+        thread = getattr(self, "_detect_thread", None)
+        if thread is not None and thread.isRunning():
+            return
+        self.detect_btn.setEnabled(False)
+        self.detect_btn.setText("识别中...")
+        self._detect_thread = _DetectThread(self)
+        self._detect_thread.done.connect(self._on_detect_done)
+        self._detect_thread.start()
+
+    def _on_detect_done(self, result):
+        self.detect_btn.setEnabled(True)
+        self.detect_btn.setText("🔍 自动识别")
+        if not isinstance(result, dict) or result.get("error"):
+            reason = (result or {}).get("error", "未知错误") if isinstance(result, dict) else result
+            QMessageBox.warning(self, "自动识别失败", "探测过程中出错：%s" % reason)
+            return
+        suggestion = result.get("suggestion")
+        if not suggestion:
+            QMessageBox.information(
+                self,
+                "未发现可用服务",
+                "没有探测到本地 AI 服务，也没有发现常见的云端 API Key 环境变量。\n\n"
+                "可以继续手工配置：选择提供商，填写 Base URL 与 API Key。",
+            )
+            return
+        self._apply_detection(suggestion)
+        summary = self._describe_detection(result, suggestion)
+        self.detect_hint.setText(summary)
+        self.detect_hint.setVisible(True)
+        QMessageBox.information(
+            self,
+            "已自动识别",
+            summary + "\n\n如不符合预期，可直接在表单里手工修改。",
+        )
+
+    def _apply_detection(self, suggestion):
+        """把识别结果填进表单（不保存、不覆盖手工输入以外的东西）"""
+        provider = suggestion.get("provider", "")
+        idx = self.provider_combo.findData(provider)
+        if idx >= 0:
+            self.provider_combo.setCurrentIndex(idx)
+        if suggestion.get("base_url"):
+            self.base_url_edit.setText(suggestion["base_url"])
+        models = suggestion.get("models") or []
+        if models:
+            self.model_combo.clear()
+            self.model_combo.addItems(models)
+            self.model_combo.setCurrentText(suggestion.get("model") or models[0])
+        elif suggestion.get("model"):
+            self.model_combo.setCurrentText(suggestion["model"])
+        if suggestion.get("api_key"):
+            self.api_key_edit.setText(suggestion["api_key"])
+
+    @staticmethod
+    def _describe_detection(result, suggestion):
+        lines = ["已采用：%s" % (suggestion.get("label") or suggestion.get("provider", ""))]
+        if suggestion.get("model"):
+            lines[0] += "，模型 %s" % suggestion["model"]
+        for server in result.get("servers", []):
+            models = server.get("models") or []
+            detail = "模型：" + "、".join(models[:5]) if models else "未列出模型"
+            lines.append("• 本地 %s（%s）%s" % (server.get("label", ""), server.get("base_url", ""), detail))
+        for cred in result.get("credentials", []):
+            lines.append("• 环境变量 %s → Provider %s" % (cred.get("env", ""), cred.get("provider", "")))
+        return "\n".join(lines)
 
     def _on_test(self):
         """测试连接"""

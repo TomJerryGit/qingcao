@@ -130,12 +130,27 @@ class AIWorker(QThread):
         if "401" in raw or "Unauthorized" in raw or "API Key 无效" in raw:
             return "API Key 无效或未配置。\n\n请打开：工具 → AI 助手 → 配置 AI，重新填写。"
 
-        # 404 / 找不到
+        # 404 / 找不到：区分「Ollama 没装这个模型」与「路径/模型名不对」
         if "404" in raw:
+            import re
+
+            model = getattr(client, "model", "") if client else ""
+            m = re.search(r'model\s+\\?"?([^"\\\']+?)\\?"?\s+not found', raw, re.IGNORECASE)
+            missing = m.group(1) if m else (model or "未设置")
+            if provider == "ollama":
+                return (
+                    f"Ollama 上没有可用的模型「{missing}」。\n\n"
+                    f"1) 查看已安装：ollama list\n"
+                    f"2) 拉取该模型：ollama pull {missing}\n"
+                    f"3) 或打开 工具 → AI 助手 → 配置 AI，改选一个已安装的模型\n\n"
+                    f"当前 base_url: {base_url or '未知'}"
+                )
             return (
                 f"服务器返回 404（模型或路径不存在）。\n\n"
-                f"请检查 Model 名称是否正确。\n"
-                f"当前 base_url: {base_url or '未知'}"
+                f"Provider: {provider or '未设置'}\n"
+                f"Model: {model or '未设置'}\n"
+                f"当前 base_url: {base_url or '未知'}\n\n"
+                f"请检查 Model 名称是否正确（区分大小写），以及 base_url 是否需要 /v1 后缀。"
             )
 
         # 限流
