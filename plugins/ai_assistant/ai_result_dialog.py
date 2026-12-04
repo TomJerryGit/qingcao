@@ -3,6 +3,8 @@
 
 import difflib
 
+from PyQt5.QtCore import QUrl
+from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (
     QDialogButtonBox,
     QPlainTextEdit,
@@ -13,6 +15,7 @@ from PyQt5.QtWidgets import (
 from core.plugin_i18n import tr
 
 from .ai_common import *  # noqa: F401,F403,F405
+from .ai_links import external_link_allowed
 from .ai_worker import AIWorker
 
 
@@ -98,7 +101,10 @@ class AIResultDialog(QDialog):
         # 结果浏览器
         self.browser = QTextBrowser()
         self.browser.setFont(QFont("Microsoft YaHei", 10))
-        self.browser.setOpenExternalLinks(True)
+        # 审计 V-1：AI 结果是不可信内容，不让 Qt 直接交给系统处理器；
+        # 统一经 _on_external_link 过滤，仅 http/https 才打开。
+        self.browser.setOpenExternalLinks(False)
+        self.browser.anchorClicked.connect(self._on_external_link)
         layout.addWidget(self.browser, 1)
 
         # 追问输入（多轮对话）
@@ -223,6 +229,17 @@ class AIResultDialog(QDialog):
         except Exception:
             pass
         self._wait_start = None
+
+    def _on_external_link(self, url):
+        """点击 AI 结果里的链接：只放行 http/https（审计 V-1）"""
+        text = url.toString() if hasattr(url, "toString") else str(url)
+        if external_link_allowed(text):
+            QDesktopServices.openUrl(url if isinstance(url, QUrl) else QUrl(text))
+            return
+        try:
+            self.status_label.setText("已拦截非 http(s) 链接：%s" % text)
+        except Exception:
+            pass
 
     def _apply_style(self):
         """应用样式"""

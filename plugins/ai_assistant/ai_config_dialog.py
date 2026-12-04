@@ -148,7 +148,7 @@ class AIConfigDialog(QDialog):
             "💡 提示：\n"
             "  · Ollama 本地模型无需 API Key；模型列表会自动从本机 Ollama 读取\n"
             "  · 更完整的模型管理（拉取/删除/已加载）见：工具 → AI 助手 → 🦙 Ollama 管理面板\n"
-            "  · API Key 存储在 QSettings（明文），请勿在共享环境使用"
+            "  · API Key 优先存入系统密钥环；无可用密钥环时才明文保存并弹窗提示（审计 V-4）"
         )
         hint.setStyleSheet("color: #888; font-size: 11px; padding: 8px;")
         hint.setWordWrap(True)

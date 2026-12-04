@@ -2,6 +2,7 @@
 """插件宿主（B0 原型）：在子进程内加载插件，通过 JSON-RPC 调用主进程能力。"""
 
 import argparse
+import collections
 import importlib.util
 import json
 import os
@@ -449,10 +450,39 @@ def _readline(stream):
     return decode(line)
 
 
+class DeferredInbox:
+    """读 stdin 等响应时，把无关消息排队而不是丢弃（v2.26.45）
+
+    背景：插件回调内发起 api 调用会重入读 stdin。旧实现把期间收到的
+    `host.callback` 塞进 events 后再无人处理 —— 回调丢失，宿主等 15s 超时。
+    并发/负载高时稳定复现（隔离调试器 e2e）。
+    """
+
+    def __init__(self):
+        self.queue = collections.deque()
+
+    def read_response(self, reader, req_id):
+        while True:
+            msg = reader()
+            if msg.get("id") == req_id:
+                return msg
+            self.queue.append(msg)
+
+    def pop(self):
+        return self.queue.popleft() if self.queue else None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("plugin_dir")
     args = ap.parse_args(argv)
+    # 协议流必须固定 UTF-8：Windows 默认 GBK 会把菜单/文档里的中文
+    # 写成 GBK，父进程按 UTF-8 读取后得到 U+FFFD，隔离插件菜单全部乱码。
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="strict")
+        except (AttributeError, ValueError):
+            pass
     real_out = sys.stdout
     sys.stdout = sys.stderr  # 插件 print 不得污染协议流
 
@@ -462,16 +492,15 @@ def main(argv=None):
 
     pending = {}
     events = []
+    inbox = DeferredInbox()
 
     def read_response(req_id):
-        while True:
-            msg = _readline(sys.stdin)
-            if msg.get("id") == req_id:
-                return msg
-            if msg.get("method") == "host.shutdown":
-                events.append(msg)
-                continue
-            events.append(msg)
+        # 修复（v2.26.45）：插件回调内发起 api 调用时，本函数会继续读 stdin
+        # 直到拿到匹配响应；期间宿主发来的其他消息（尤其是下一条
+        # host.callback）原先只是塞进 events 就再没人处理 —— 回调会丢失，
+        # 宿主侧表现为 "child request timeout"（并发/负载高时必现）。
+        # 现在由 DeferredInbox 暂存，主循环优先消费。
+        return inbox.read_response(lambda: _readline(sys.stdin), req_id)
 
     manifest_path = os.path.join(args.plugin_dir, "plugin.json")
     manifest = {}
@@ -502,10 +531,13 @@ def main(argv=None):
     plugin.on_activate()
     write(notification("host.activated"))
     while True:
-        try:
-            msg = _readline(sys.stdin)
-        except EOFError:
-            break
+        # 优先处理 read_response 期间被暂存的消息（避免宿主回调丢失）
+        msg = inbox.pop()
+        if msg is None:
+            try:
+                msg = _readline(sys.stdin)
+            except EOFError:
+                break
         method = msg.get("method")
         if method == "host.shutdown":
             break

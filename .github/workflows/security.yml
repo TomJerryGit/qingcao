@@ -64,14 +64,22 @@ jobs:
           fi
           exit $status
 
-      - name: Audit Linux CI requirements
-        # 原因：requirements-linux-ci.txt 只用于 AppImage 实验分支，
-        #       当前主线不发布 AppImage，其失败不阻塞。
-        # 移除条件：AppImage 进入正式发布流程后改为阻断。
-        continue-on-error: true
+      - name: Audit Linux CI requirements (blocking)
+        # requirements-linux-ci.txt 是 AppImage 实验分支的依赖集合。
+        # v2.26.45 起：发现漏洞必须阻断 CI，不能再用 continue-on-error 静默通过。
         run: |
-          python -m pip_audit -r requirements-linux-ci.txt             --format markdown --output pip-audit-linux.md || true
-          cat pip-audit-linux.md 2>/dev/null || true
+          set +e
+          python -m pip_audit -r requirements-linux-ci.txt             --format markdown --output pip-audit-linux.md
+          status=$?
+          if [ -f pip-audit-linux.md ]; then
+            cat pip-audit-linux.md
+          elif [ "$status" -eq 0 ]; then
+            echo "requirements-linux-ci.txt: no known vulnerabilities"
+          else
+            echo "pip-audit 未生成报告且以退出码 $status 结束，详见上方输出"
+          fi
+          exit $status
+
       - name: Build security summary
         run: |
           echo "## Security Audit Summary" > security-summary.md

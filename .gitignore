@@ -183,3 +183,13 @@ release_runtime/
 
 tools/procdump/
 tools/Procdump.zip
+
+# ---- 审计交付物与一次性生成脚本（2026-12 审计，不入库） ----
+/QingCaoEditor-审计*.docx
+/QingCaoEditor-审计*.pdf
+/QingCaoEditor-审计*.pptx
+/build_audit_docx.py
+/build_audit_pdf.py
+/build_audit_handout.py
+/build_audit_pptx.py
+/repro_debug_e2e.py

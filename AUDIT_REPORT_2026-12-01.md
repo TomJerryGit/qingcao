@@ -1180,5 +1180,96 @@ AssertionError: 未弹出 Git 状态
 六次尝试的失败点与修复（T.3～T.5）：测试窗口过短 → 密钥未就绪 → 概率性测试抖动
 → Secret 读空。每一步都是真实拦截，最终发布产物未带任何已知缺陷。
 
+---
+
+## 附录 U：v2.26.45 批次（隔离调试器根因 + Linux 审计阻断）
+
+### U.1 根因：子进程 RPC 重入时丢弃宿主回调
+
+插桩复现（3 进程并发）显示：`stop` 菜单回调发出后，宿主的 `debug.stop`
+**从未被调用**，15 秒后 `child request timeout`。读码定位到
+`core/plugin_host.py` 的子进程主循环：
+
+- 插件回调在**读取 stdin 的同一线程**上执行；
+- 回调内调用 `api.xxx` 时会重入 `read_response()` 继续读 stdin；
+- 期间收到的下一条 `host.callback` 被塞进 `events` 列表，**此后再无人处理**；
+- 宿主发起的这次回调因此永远等不到响应 → 15s 超时。
+
+并发/负载高时必然撞上：测试在 session 就绪后立刻触发停止，而 start 回调尚未返回。
+
+### U.2 修复与验证
+
+```python
+class DeferredInbox:              # core/plugin_host.py
+    def read_response(self, reader, req_id):
+        while True:
+            msg = reader()
+            if msg.get("id") == req_id:
+                return msg
+            self.queue.append(msg)   # 不再丢弃
+    def pop(self): ...               # 主循环优先消费
+```
+
+| 场景 | 修复前 | 修复后 |
+|---|---|---|
+| 串行跑 `test_v226_isolated_e2e.py` | 偶发失败 | 3/3 通过 |
+| **3 进程并发**（模拟分片负载） | **3/3 失败**（child request timeout） | **3/3 通过** |
+| 新增单测 `tests/test_plugin_host_reentrancy.py` | — | 2 passed（消息不丢失、命中即返回） |
+
+`tests/flaky_quarantine.json` 中该用例已移除（仅保留调试器断点用例），
+维护者可用 `QINGCAO_RUN_FLAKY=1` 复核。
+
+### U.3 Linux CI 依赖审计转为阻断
+
+`security.yml` 的 `Audit Linux CI requirements` 去掉 `continue-on-error` 与
+`|| true`，改为与锁文件审计一致的"有漏洞才红、且失败时打印报告"。
+`check_workflow_gates` 复检通过（该步骤不再属于容错点）。
+
+### U.4 说明
+
+本批修复与 A 批（`plugins/ai_assistant` 审计）合并后统一升版为 **v2.26.45**
+发布，避免为一个补丁连发两版。
+
+---
+
+## 附录 V：`plugins/ai_assistant` 模块审计（v2.26.45）
+
+### V.1 范围与方法
+
+10 个文件 / 3852 行；关联测试 27 个文件（约 200 个用例）。权限清单：
+`network, editor_read, editor_write, dialog`。检查面：凭据、网络、不可信内容渲染、
+会话隔离、执行面（`run_python`/`eval`/`subprocess` 未使用）。
+
+### V.2 发现
+
+| 编号 | 级别 | 问题 | 证据 | 状态 |
+|---|---|---|---|---|
+| V-1 | P2 | AI 结果浏览器 `setOpenExternalLinks(True)`：模型输出里的 `file:`/`smb:`/自定义协议链接一次点击就交给系统处理器（可打开本地文件、触发协议处理、SMB 凭据外泄） | 读码 `ai_result_dialog.py:101` | **已修**：仅放行 http/https，其余拦截并提示；判定抽到 `ai_links.py`（架构测试的 900 行上限）；新增 2 个测试 |
+| V-2 | P2 | 宿主 HTTP 代理的流式响应无任何上限（普通响应也只 `read(4 MiB)` 而不判定超限），恶意/异常服务端可撑爆内存 | 读码 `core/ai_http.py` | **已修**：普通 4 MiB、流式 8 MiB，超限抛错；新增 4 个测试 |
+| V-3 | P3 | `AIWorker.cancel()` 只置标志，阻塞中的 `chat_stream` 仍继续到返回；取消延迟不可控 | 读码 `ai_worker.py:41-95` | 记录（需客户端支持中断） |
+| V-4 | P3 | 配置页提示写「API Key 存储在 QSettings（明文）」，与真实实现（密钥环优先、无后端才明文并弹窗）不符 | 读码 `ai_config_dialog.py:151` | **已修**：文案与实现对齐 |
+| V-5 | P3 | 历史明文密钥只在「保存配置」时才被清理；升级后从不打开配置页的用户会一直保留明文 | 读码 `_load_settings` / `_on_save` | 记录（建议启动时迁移） |
+| V-6 | P2 | 同类模式还有 6 处 `setOpenExternalLinks(True)`：`ui/help_browser.py`（可信文档）、`ui/plugins_panel.py`、`ui/plugin_detail.py`（**第三方插件元数据**）、`plugins/markdown_preview`（用户文件）、`tools/_archive/*` | 静态检索 | 记录：本批只修 AI（不可信内容）；插件元数据两处建议下一批统一过滤 |
+
+### V.3 确认做得好的部分
+
+- 密钥环优先 + 无安全后端时**弹窗告知**，成功后删除历史明文（P1-4 修复有效）；
+- 应用 AI 结果前做语法/JSON 校验（`validation.py`），语法错误需再次确认；
+- 会话按文件路径归一化（`normcase`），流式片段按 `session_key` 隔离，切文件不串话；
+- 未使用 `eval`/`exec`/`subprocess`/`run_python`；网络只经宿主代理，且代理拒绝非 http(s)。
+
+### V.4 验证
+
+```
+pytest tests/test_ai_http_limits.py tests/test_v226_ai_link_safety.py \
+       tests/test_plugin_host_reentrancy.py tests/test_v226_isolated_e2e.py
+→ 11 passed, 1 skipped（断点用例，登记中）
+
+AI 相关回归：27 个测试文件全绿
+ruff check . → All checks passed
+ruff format --check tools tests → 459 files already formatted
+python tools/check_version.py → 2.26.45 全部一致
+```
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

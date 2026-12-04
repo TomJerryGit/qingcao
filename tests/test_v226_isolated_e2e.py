@@ -24,6 +24,15 @@ def _pump(app, predicate, timeout_ms=5000):
     return predicate()
 
 
+def _find_action(host, text):
+    return next((a for a in host.api.menus.values() if a.text() == text), None)
+
+
+def _wait_action(app, host, text, timeout_ms=20000):
+    _pump(app, lambda: _find_action(host, text) is not None, timeout_ms)
+    return _find_action(host, text)
+
+
 class _Proxy:
     def __init__(self):
         self.inserted = []
@@ -98,8 +107,7 @@ def test_isolated_python_debugger_e2e(qapp, tmp_path, monkeypatch):
     service = get_debug_service()
     try:
         host.start({"python_debugger"})
-        assert _pump(qapp, lambda: bool(host.api.menus)), "调试器菜单未注册"
-        start = next((a for a in host.api.menus.values() if a.text() == "调试当前文件"), None)
+        start = _wait_action(qapp, host, "调试当前文件", 20000)
         assert start is not None, [a.text() for a in host.api.menus.values()]
         start.trigger()
         deadline = time.time() + 20
@@ -225,9 +233,8 @@ def test_isolated_debugger_breakpoint(qapp, tmp_path, monkeypatch):
     service = get_debug_service()
     try:
         host.start({"python_debugger"})
-        assert _pump(qapp, lambda: bool(host.api.menus)), "调试器菜单未注册"
-        start = next((a for a in host.api.menus.values() if a.text() == "调试当前文件"), None)
-        assert start is not None
+        start = _wait_action(qapp, host, "调试当前文件", 20000)
+        assert start is not None, [a.text() for a in host.api.menus.values()]
         start.trigger()
         deadline = time.time() + 15
         while time.time() < deadline and service.session is None:
