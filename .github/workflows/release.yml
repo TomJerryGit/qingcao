@@ -11,7 +11,9 @@ env:
 jobs:
   build-release:
     runs-on: [self-hosted, windows, x64]
-    timeout-minutes: 120
+    # 审计 Z-2：正常耗时约 20 分钟（测试 10 + 构建 5 + 打包/安装包/发布 5）。
+    # 原值 120 分钟意味着卡住时要等两小时才失败；收紧到 60 分钟。
+    timeout-minutes: 60
     # 证书 Base64 提到 job 级：GitHub Actions 在求值某个 step 的 `if` 时
     # 拿不到该 step 自己 env 块里的变量，原写法条件恒为 false（P1-9）。
     env:
@@ -199,10 +201,26 @@ jobs:
         run: |
           $ErrorActionPreference = "Continue"
           $out = "D:\actions-runner\publish_utf8.log"
-          Remove-Item $out -ErrorAction SilentlyContinue
-          & python tools/ci_publish_release.py *> $out
-          $rc = $LASTEXITCODE
+          $err = "D:\actions-runner\publish_stderr.log"
+          Remove-Item $out, $err -ErrorAction SilentlyContinue
+          # 审计 Z-1：
+          #  * 无缓冲：`python ... *> file` 会把输出块缓冲，网络重试期间日志一片空白，
+          #    既难诊断也看不出是否还活着；
+          #  * 硬超时：发布步骤必须有上限，避免重试把 job 挂到 GitHub 默认超时。
+          $env:PYTHONUNBUFFERED = "1"
+          $proc = Start-Process -FilePath "python" `
+            -ArgumentList "-u", "tools/ci_publish_release.py" `
+            -NoNewWindow -PassThru `
+            -RedirectStandardOutput $out -RedirectStandardError $err
+          if (-not $proc.WaitForExit(900000)) {
+            & taskkill /PID $proc.Id /T /F | Out-Null
+            throw "release publish timed out after 15 minutes"
+          }
+          $rc = $proc.ExitCode
           Get-Content $out -Encoding UTF8 | Tee-Object -FilePath "D:\actions-runner\release.log" -Append
+          if (Test-Path $err) {
+            Get-Content $err -Encoding UTF8 | Tee-Object -FilePath "D:\actions-runner\release.log" -Append
+          }
           if ($rc -ne 0) { throw "release failed: rc=$rc" }
 
       - name: Verify release assets

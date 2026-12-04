@@ -59,6 +59,24 @@ def test_release_workflow_cleans_stale_generated_files():
     assert "QingCaoEditor_Setup_v*.exe" in text
 
 
+def test_release_publish_has_timeout_and_unbuffered_log():
+    """审计 Z-1：发布步骤必须有硬超时，且输出不缓冲（否则卡住时无日志可看）。"""
+    text = open(os.path.join(ROOT, ".github", "workflows", "release.yml"), encoding="utf-8").read()
+    assert "WaitForExit(900000)" in text
+    assert "PYTHONUNBUFFERED" in text
+    assert "-u" in text
+
+
+def test_release_job_timeout_is_bounded():
+    """审计 Z-2：job 超时不能是两小时（卡住太久），应 ≤60 分钟。"""
+    text = open(os.path.join(ROOT, ".github", "workflows", "release.yml"), encoding="utf-8").read()
+    import re
+
+    m = re.search(r"timeout-minutes:\s*(\d+)", text)
+    assert m, "未设置 timeout-minutes"
+    assert int(m.group(1)) <= 60
+
+
 def test_fallback_alternative_success(monkeypatch):
     mod = _load()
     runs = {

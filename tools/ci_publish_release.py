@@ -212,8 +212,14 @@ def needed_asset_names(version: str, signed: bool = False):
 
 
 def api_request(
-    method, url, token, data=None, content_type="application/json", retries=5, timeout=120
+    method, url, token, data=None, content_type="application/json", retries=3, timeout=90
 ):
+    """GitHub API 请求。
+
+    审计 Z-2：原默认 5 次重试 × 120s，单个上传最坏能拖十几分钟；
+    既然 workflow 侧已有 15 分钟硬超时，这里收敛为 3 次 × 90s，
+    让失败更早、日志更清晰。
+    """
     headers = {
         "Authorization": "Bearer %s" % token,
         "Accept": "application/vnd.github+json",
