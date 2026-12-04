@@ -72,6 +72,35 @@ def read_version() -> str:
     return m.group(1)
 
 
+def message_version(message: str) -> str | None:
+    """从提交信息里提取版本号。
+
+    只认两类写法，避免把普通数字误判成版本：
+      * `release: v2.27.0` / `release: 2.27.0`
+      * 任意位置带 v 前缀的 `v2.27.0`
+    """
+    text = message or ""
+    m = re.search(r"release:\s*v?(\d+\.\d+\.\d+)", text, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    m = re.search(r"\bv(\d+\.\d+\.\d+)\b", text)
+    return m.group(1) if m else None
+
+
+def check_message_version(message: str, version: str) -> None:
+    """提交信息里写了版本号时，必须与 version.py 一致。
+
+    防止「消息写 release: v2.27.0，但忘记改 version.py」导致 tag 打在旧版本上。
+    """
+    stated = message_version(message)
+    if stated and stated != version:
+        raise CmdError(
+            "提交信息里的版本 %s 与 version.py 的 %s 不一致。\n"
+            "请先把 version.py / VERSION / installer.iss / README 升到 %s 再发版。"
+            % (stated, version, stated)
+        )
+
+
 def repo_slug() -> str:
     url = git("remote", "get-url", "origin").stdout.strip()
     if url.startswith("git@"):
@@ -196,6 +225,12 @@ def handle_tag(tag: str, move: bool, dry_run: bool) -> None:
             "确认要移动请加 --retag（发布失败重试时才这样做）。" % (tag, remote[:8], head[:8])
         )
 
+    if move and remote and remote != head:
+        print(
+            "[push] 警告：将把 tag %s 从 %s 移到 %s，这会重新触发该版本的发布流水线。"
+            % (tag, remote[:8], head[:8])
+        )
+
     actions = []
     if remote and remote != head:
         actions.append(["push", "origin", ":refs/tags/" + tag])
@@ -233,9 +268,25 @@ def main(argv=None) -> int:
     print("[push] 当前版本：%s" % version)
 
     preflight(args.skip_checks)
+    check_message_version(args.message, version)
     if args.tag or args.retag:
         if not args.dry_run:
             validate_tag_request(tag, args.retag)
+            if args.retag:
+                remote = tag_sha(tag, remote=True)
+                head = git("rev-parse", "HEAD").stdout.strip()
+                if remote and remote != head and not args.yes:
+                    print(
+                        "[push] 注意：tag %s 当前指向 %s，将移动到 %s，"
+                        "并重新触发该版本的发布流水线。" % (tag, remote[:8], head[:8])
+                    )
+                    try:
+                        answer = input("确认移动 tag？[y/N] ").strip().lower()
+                    except EOFError:
+                        answer = ""
+                    if answer not in ("y", "yes"):
+                        print("[push] 已取消")
+                        return 1
         else:
             print("[push] 计划 tag：%s（移动=%s）" % (tag, args.retag))
 

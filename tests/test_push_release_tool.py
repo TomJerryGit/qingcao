@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`tools/push_release.py` 的纯逻辑（v2.26.46 之后的一键推送工具）"""
+"""`tools/push_release.py` 的纯逻辑与安全闸（v2.26.46 之后的一键推送工具）"""
 
 import importlib.util
 import os
@@ -57,3 +57,24 @@ def test_validate_tag_allows_new_tag(monkeypatch):
     mod = _load()
     monkeypatch.setattr(mod, "tag_sha", lambda tag, remote=False: "")
     mod.validate_tag_request("v9.9.9", move=False)
+
+
+def test_message_version_guard():
+    mod = _load()
+    # 消息里的版本与 version.py 一致 → 通过
+    mod.check_message_version("release: v2.26.46 外链收口", "2.26.46")
+    # 无版本号 → 通过
+    mod.check_message_version("fix: 调整超时", "2.26.46")
+    # 不一致 → 拦住（防止忘升 version.py 却打了旧 tag）
+    with pytest.raises(mod.CmdError):
+        mod.check_message_version("release: v2.27.0", "2.26.46")
+
+
+def test_message_version_regex():
+    mod = _load()
+    assert mod.message_version("release: v2.27.0") == "2.27.0"
+    assert mod.message_version("release: 2.27.0") == "2.27.0"
+    assert mod.message_version("chore: 依赖升到 v1.2.3") == "1.2.3"
+    # 普通数字不当作版本
+    assert mod.message_version("fix: timeout 1.5.0s") is None
+    assert mod.message_version("chore: 清理") is None
