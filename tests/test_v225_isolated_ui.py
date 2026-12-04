@@ -208,3 +208,15 @@ def test_menu_invoke_does_not_block_gui_thread(qapp):
 
     assert elapsed < 0.1, "GUI 线程被阻塞了 %.2fs" % elapsed
     assert api.host.called.wait(3.0), "回调没有被执行"
+
+
+def test_stop_all_sets_stopping_guard(qapp):
+    """审计 Y-1：停止后远程面板定时器回调应直接返回，避免访问销毁中的控件。"""
+    from ui.isolated_plugins import IsolatedPluginHost
+
+    win = QMainWindow()
+    host = IsolatedPluginHost(win)
+    assert host._stopping is False
+    host.stop_all()
+    assert host._stopping is True
+    win.close()

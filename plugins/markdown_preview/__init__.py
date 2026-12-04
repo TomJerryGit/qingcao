@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import QDockWidget, QTextBrowser
 
 from app.plugins import PluginBase
 from core.plugin_i18n import tr
+from core.safe_links import open_external_url
 
 
 def extract_headings(text):
@@ -33,7 +34,11 @@ class MarkdownPanel(QDockWidget):
         self.setObjectName("MarkdownPreviewPanel")
 
         self.browser = QTextBrowser()
-        self.browser.setOpenExternalLinks(True)
+        # 审计 V-6：Markdown 可能来自外部下载，只放行 http(s)
+        self.browser.setOpenExternalLinks(False)
+        self.browser.anchorClicked.connect(
+            lambda url: open_external_url(url, parent=self)
+        )
         self.browser.setFont(QFont("Microsoft YaHei", 11))
 
         self.setWidget(self.browser)

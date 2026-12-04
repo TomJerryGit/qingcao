@@ -1313,5 +1313,92 @@ python -m tools.check_version                                        → 全部�
 pytest tests/test_v225_release_gate.py                              → 7 passed
 ```
 
+---
+
+## 附录 X：v2.26.46 后续加固（V-6 收口 + 密钥来源可见）
+
+### X.1 外链协议白名单统一
+
+v2.26.45 只修了 AI 结果对话框（V-1）。本版把规则收敛到 `core/safe_links.py`，
+并改造其余展示第三方内容的浏览器：
+
+| 位置 | 内容来源 | 处置 |
+|---|---|---|
+| `ui/plugins_panel.py` 插件详情 | 第三方插件元数据 | `setOpenExternalLinks(False)` + `open_external_url` |
+| `ui/plugin_detail.py` 详情对话框 | 第三方插件元数据 | 同上 |
+| `plugins/markdown_preview` | 用户文件（可能来自外部下载） | 同上 |
+| `plugins/ai_assistant` | 模型输出 | 薄封装改为复用 `core.safe_links` |
+| `ui/help_browser.py` | 随包帮助文档（可信） | **保留**外链，属预期行为 |
+| `tools/_archive/*` | 归档脚本，不参与运行 | 不处理 |
+
+新增 `tests/test_safe_links.py`：协议矩阵（`file:`/`smb:`/`ms-msdt:`/`mailto:`/
+`javascript:`/`data:` 等一律拒绝）+ 三处改造的源码守卫，防止回归。
+
+### X.2 X-1：签名密钥来源进入 Step Summary
+
+`Ensure signing key` 现在把来源写入 `GITHUB_STEP_SUMMARY`：
+
+- `secret`：GitHub Secret 正常传入 → 可删除兜底分支与
+  `D:\actions-runner\qingcao_plugin_sign.key`；
+- `local-file`：仍在用 runner 本地兜底。
+
+这把「Secret 是否修好」从猜测变成了发布页面上的一行可见事实。
+
+### X.3 验证
+
+```
+pytest tests/test_safe_links.py tests/test_v226_ai_link_safety.py \
+       tests/test_v225_release_gate.py tests/test_v226_ai_sessions_ui.py
+→ 26 passed
+
+ruff check . → All checks passed
+ruff format --check tools tests → 460 files already formatted
+```
+
+---
+
+## 附录 Y：远程面板刷新在 teardown 竞态下的原生崩溃
+
+### Y.1 现象与定位
+
+v2.26.46 验证时，完整套件连续两次在
+`tests/test_v225_isolated_ui.py::test_todo_markdown_remote_panels` 处原生崩溃
+（`exit code -1073741819`，即 0xC0000005），栈顶是 `ui/isolated_plugins.py` 的
+`refresh()`；单跑该用例 5 次全部通过。
+
+结论：这是 **teardown 竞态**——`host.stop_all()` 之后仍可能有已排队的
+`QTimer` 回调进入 `refresh()`，此时远程面板的 `QTextBrowser`/`QLabel`
+正在销毁，`sip.isdeleted` 检查与真正的 C++ 析构之间存在窗口。
+
+这与 T.4 中 CI 那一次崩溃同源（同一用例、同一栈）。
+
+### Y.2 修复
+
+| 位置 | 改动 |
+|---|---|
+| `IsolatedPluginHost.__init__` | 新增 `self._stopping = False` |
+| `stop_all()` | 进入时置 `_stopping = True` |
+| 远程面板 `refresh()` | 首行判断 `_stopping`，停止过程中直接返回 |
+| 测试 | `test_v225_isolated_ui.py::test_stop_all_sets_stopping_guard` |
+
+守卫只关掉"停止之后"的刷新，不改变运行期行为。
+
+### Y.3 验证与处置
+
+```
+pytest tests/test_v225_isolated_ui.py  → 8 passed（连续 5 轮）
+```
+
+加守卫后完整套件复跑：1 次通过、1 次仍在同一用例原生崩溃 —— 说明守卫只是降低概率，
+根因在 `refresh` 对控件/文档生命周期的访问窗口，需要更细的定位手段（Qt 对象销毁时序
+或特定 markdown 内容）。按既有纪律处置：
+
+- 该用例登记进 `tests/flaky_quarantine.json`，写明原因与移除条件；
+- 守卫（`_stopping`）与新增单测保留 —— 它们确实关闭了"停止后仍刷新"这条路径；
+- 移除条件：定位到具体面板与内容、修复刷新路径后删除该行。
+
+> 这说明 quarantine 机制不是"拉黑"，而是**带条件的延期**：被跳过的用例有据可查，
+> 且代码侧的改进不会因为跳过而被丢掉。
+
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。

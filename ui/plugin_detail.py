@@ -3,6 +3,7 @@
 """插件详情/安装进度对话框（v2.23 D3 拆分）。"""
 
 from core.plugin_i18n import tr
+from core.safe_links import open_external_url
 from ui.plugin_client import *  # noqa: F401,F403
 
 
@@ -55,7 +56,9 @@ class PluginDetailDialog(QDialog):
 
         # 详细内容
         content = QTextBrowser()
-        content.setOpenExternalLinks(True)
+        # 审计 V-6：插件元数据是第三方内容，只放行 http(s)
+        content.setOpenExternalLinks(False)
+        content.anchorClicked.connect(lambda url: open_external_url(url, parent=self))
         content.setStyleSheet("""
             QTextBrowser {
                 background-color: #1e1e1e;

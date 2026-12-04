@@ -166,16 +166,20 @@ jobs:
         run: |
           # 自托管 runner 兜底（审计附录 T.5）：GitHub Secret 偶尔取不到值，
           # 允许把私钥放在 runner 本地文件里（仓库外、不入库）。
+          # 来源写进 Step Summary，便于 Secret 修好后确认并删除兜底（审计 X-1）。
           $key = $env:QINGCAO_PLUGIN_SIGN_KEY
+          $source = "secret"
           $file = "D:\actions-runner\qingcao_plugin_sign.key"
           if ([string]::IsNullOrWhiteSpace($key) -and (Test-Path $file)) {
             $key = (Get-Content $file -Raw).Trim()
+            $source = "local-file"
             Write-Host "signing key: 使用 runner 本地文件 $file"
           }
           if ([string]::IsNullOrWhiteSpace($key)) {
             throw "缺少签名私钥：请设置仓库 Secret QINGCAO_PLUGIN_SIGN_KEY，或在 runner 放置 $file"
           }
-          Write-Host "signing key present (length=$($key.Length))"
+          Write-Host "signing key present (length=$($key.Length), source=$source)"
+          "### 签名密钥来源: ``$source``" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           Write-Host "::add-mask::$key"
           "QINGCAO_PLUGIN_SIGN_KEY=$key" | Out-File $env:GITHUB_ENV -Encoding ascii -Append
 

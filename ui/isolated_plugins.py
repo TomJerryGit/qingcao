@@ -591,6 +591,8 @@ class WindowHostAPI:
             }
 
             def refresh():
+                if getattr(self, "_stopping", False):
+                    return
                 rec = self.remote_panels.get(pid)
                 if not rec:
                     return
@@ -868,6 +870,9 @@ class IsolatedPluginHost(QObject):
         self.window = window
         self.api = WindowHostAPI(window)
         self.runtimes = {}
+        # 停止过程中不再刷新远程面板（审计 Y-1）：teardown 时若有已排队的
+        # 定时器回调再进来，可能访问正在销毁的 QWidget，导致原生崩溃。
+        self._stopping = False
         # 面板刷新每秒在 GUI 线程调用一次：给短超时，避免子进程卡死时
         # 界面被同步等待拖住（4-1）。
         self.api.invoke_callback = functools.partial(self.invoke, timeout=2)
@@ -942,6 +947,7 @@ class IsolatedPluginHost(QObject):
         return None
 
     def stop_all(self):
+        self._stopping = True
         for name, proc in list(self.runtimes.items()):
             try:
                 proc.stop()

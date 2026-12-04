@@ -64,6 +64,9 @@ try:
 except ImportError:
     bus = None
 
+# 审计 V-6：插件元数据属于第三方内容，外链统一走协议白名单
+from core.safe_links import open_external_url
+
 
 # ============================================================
 # 常量
@@ -143,7 +146,9 @@ class PluginDetailDialog(QDialog):
         layout = QVBoxLayout(self)
 
         browser = QTextBrowser()
-        browser.setOpenExternalLinks(True)
+        # 审计 V-6：插件元数据是第三方内容，只放行 http(s)
+        browser.setOpenExternalLinks(False)
+        browser.anchorClicked.connect(lambda url: open_external_url(url, parent=self))
         browser.setHtml(self._build_html())
         browser.setStyleSheet("""
             QTextBrowser {

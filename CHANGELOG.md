@@ -1,5 +1,18 @@
 ## [Unreleased]
 
+## [2.26.46] - 2026-12-04
+
+### 安全
+
+- 外链协议白名单统一到 `core/safe_links.py`，只放行 http/https；
+- 插件市场列表/详情（第三方元数据）与 Markdown 预览（可能来自外部下载）
+  不再把 `file:`、`smb:`、自定义协议链接直接交给系统处理器。
+
+### 发布
+
+- `Ensure signing key` 把密钥来源（`secret` / `local-file`）写入 Step Summary，
+  GitHub Secret 恢复后可据此删除 runner 本地兜底。
+
 ## [2.26.45] - 2026-12-04
 
 ### 稳定性
