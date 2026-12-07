@@ -217,6 +217,18 @@ def test_stop_all_sets_stopping_guard(qapp):
     win = QMainWindow()
     host = IsolatedPluginHost(win)
     assert host._stopping is False
+
+    class _Timer:
+        def __init__(self):
+            self.stopped = False
+
+        def stop(self):
+            self.stopped = True
+
+    timer = _Timer()
+    host.api.remote_panels["p1"] = {"timer": timer}
     host.stop_all()
     assert host._stopping is True
+    assert timer.stopped is True
+    assert host.api.remote_panels == {}
     win.close()

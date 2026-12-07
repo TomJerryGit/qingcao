@@ -1485,3 +1485,43 @@ pytest tests/test_v225_isolated_ui.py  → 8 passed（连续 5 轮）
 （与其他插件测试一致），并在文件头注明原因。修复后 64 文件前缀与完整套件均通过。
 
 > 教训：**测试模块顶层不要 import 被测插件包**；需要包级对象时在函数内导入。
+
+---
+
+## 附录 AA：GC 期间 Qt 销毁回调导致崩溃的最终定位（2026-12-07）
+
+### AA.1 真正的根因
+
+附录 Y 中登记的 `test_v225_isolated_ui.py::test_todo_markdown_remote_panels` 崩溃
+此前只在完整套件里偶发。把该用例移出 quarantine 后**单文件必现**，栈为：
+
+```
+Garbage-collecting
+  → ui/isolated_plugins.py: _drop_panel   (dock.destroyed 的 Python 回调)
+  → tests/conftest.py: _gc_between_tests  (gc.collect())
+```
+
+即：`QDockWidget` 的 Python 包装在 GC 回收时被析构，Qt 随即发出 `destroyed` 信号，
+**在 GC 进行中重新进入 Python 解释器**执行 `_drop_panel` → 原生崩溃。
+
+最小复现：`test_demo_isolated_with_window_host`（或 `test_wordcount_remote_panel`）
+之后接 `test_todo_markdown_remote_panels`，两例组合 **100% 崩溃**。
+
+### AA.2 修复
+
+| 位置 | 改动 |
+|---|---|
+| `ui/isolated_plugins.py` | 删除 `dock.destroyed.connect(_drop_panel)`：信号回调可能在 GC 中触发，不再使用 |
+| `stop_all()` | 显式停止所有远程面板定时器并清空 `remote_panels`（替代 destroyed 清理） |
+| `tests/conftest.py` | GC 前先 `sendPostedEvents(DeferredDelete)` + `processEvents()`，让 Qt 先完成延迟删除 |
+
+### AA.3 验证与 quarantine 解除
+
+```
+pair(demo + todo)          → 2 passed
+test_v225_isolated_ui.py   → 连续 5 轮，每轮 8 passed
+完整套件（常规门禁）        → 通过
+```
+
+`tests/flaky_quarantine.json` 中该用例已移除，仅保留隔离调试器断点 e2e。
+`test_stop_all_sets_stopping_guard` 扩展为同时断言"定时器被停止、面板登记被清空"。

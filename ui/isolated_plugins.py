@@ -632,16 +632,10 @@ class WindowHostAPI:
             timer.timeout.connect(refresh)
             timer.start(1000)
             self.remote_panels[pid]["timer"] = timer
-            try:
-                def _drop_panel(*_args):
-                    try:
-                        self.remote_panels.pop(pid, None)
-                    except Exception:
-                        pass
-
-                dock.destroyed.connect(_drop_panel)
-            except Exception:
-                pass
+            # 不再连接 dock.destroyed：该信号可能在 Python GC 回收时触发，
+            # 回调重新进入解释器会导致原生崩溃（2026-12-07 实测 0xC0000005，
+            # 栈：Garbage-collecting → _drop_panel）。
+            # 面板清理改由 stop_all() 显式完成。
             refresh()
 
         self._bridge.submit(_create)
@@ -948,6 +942,21 @@ class IsolatedPluginHost(QObject):
 
     def stop_all(self):
         self._stopping = True
+        # 先停远程面板定时器并清空登记（面板登记在 WindowHostAPI 上），
+        # 避免窗口销毁后仍有 refresh 访问旧控件
+        panels = getattr(getattr(self, "api", None), "remote_panels", None)
+        if isinstance(panels, dict):
+            for rec in list(panels.values()):
+                try:
+                    timer = rec.get("timer")
+                    if timer is not None:
+                        timer.stop()
+                except Exception:
+                    pass
+            try:
+                panels.clear()
+            except Exception:
+                pass
         for name, proc in list(self.runtimes.items()):
             try:
                 proc.stop()

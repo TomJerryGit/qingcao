@@ -61,9 +61,26 @@ import pytest
 # 即 GC 在 import 期间触发了某个对象的析构。这里把 GC 固定到测试边界：
 #   * 会话开始 freeze（已存在对象移出 GC 扫描范围）；
 #   * 每个用例结束后显式 collect（在主线程、安全点）。
+#
+# 2026-12-07 补：不能直接 collect —— Qt 控件延迟删除（DeferredDelete）若正好
+# 在 GC 期间执行，QDockWidget.destroyed 会回调 Python（_drop_panel），
+# 在 GC 中途重新进入解释器导致原生崩溃。先让 Qt 处理完延迟删除再 collect。
 # ============================================================
+def _flush_qt_deferred_deletes():
+    try:
+        from PyQt5.QtCore import QCoreApplication, QEvent
+
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.sendPostedEvents(None, QEvent.DeferredDelete)
+            app.processEvents()
+    except Exception:
+        pass
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _gc_safety():
+    _flush_qt_deferred_deletes()
     gc.collect()
     gc.freeze()
     yield
@@ -73,6 +90,7 @@ def _gc_safety():
 @pytest.fixture(autouse=True)
 def _gc_between_tests():
     yield
+    _flush_qt_deferred_deletes()
     gc.collect()
 
 

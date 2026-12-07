@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+## [2.26.50] - 2026-12-07
+
+### 稳定性
+
+- 修复远端面板刷新在 GC 期间的原生崩溃：`QDockWidget.destroyed` 的 Python 回调
+  会在 GC 进行中被 Qt 触发并重入解释器（0xC0000005）。已移除该回调，
+  改由 `stop_all()` 显式停止面板定时器并清空登记；
+- 测试的 GC 控制改为"先 flush Qt DeferredDelete，再 collect"，避免 Qt 销毁
+  过程与 GC 交错；
+- `test_v225_isolated_ui.py::test_todo_markdown_remote_panels` 移出
+  `tests/flaky_quarantine.json`（现只剩隔离调试器断点 e2e）。
+
+### 质量指标
+
+- TODO/FIXME 口径更正：原"121 处"是产品词汇与测试样例误计，**注释形态债务为 0**；
+  盘点结论见 `docs/TODO_TRIAGE_2026-12-07.md`，评估报告同步更正。
+
 ## [2.26.49] - 2026-12-07
 
 ### AI 助手：多文件上下文与对话体验
