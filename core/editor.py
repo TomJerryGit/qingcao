@@ -193,6 +193,8 @@ class EditorProxy(
         self._undoing = False
         self._restoring = False
         self._modified = False
+        # 性能：热路径（每次 SCN_MODIFIED）直接读属性，避免 getattr 动态查找
+        self._deferred_loading = False
 
         # 命令合并相关
         self._pending_group: Optional[GroupCmd] = None

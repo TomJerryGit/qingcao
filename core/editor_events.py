@@ -5,6 +5,14 @@ from core.editor_common import *  # noqa: F401,F403,F405
 from core.editor_common import _EOL_SPLIT_RE, _normalize_bytes  # noqa: F401
 
 
+# 性能：SCN_MODIFIED 每次按键触发 3 次，sip 类属性每次查找约数微秒，
+# 因此把掩码常量在模块加载时固化为 int，避免热路径反复访问 QsciScintilla。
+_SC_MOD_BEFOREDELETE = QsciScintilla.SC_MOD_BEFOREDELETE
+_SC_MOD_INSERTTEXT = QsciScintilla.SC_MOD_INSERTTEXT
+_SC_MOD_DELETETEXT = QsciScintilla.SC_MOD_DELETETEXT
+_SC_MOD_MASK = _SC_MOD_INSERTTEXT | _SC_MOD_DELETETEXT
+
+
 class EditorEventsMixin:
     def _init_indicators(self):
         """初始化指示器"""
@@ -236,7 +244,7 @@ class EditorEventsMixin:
         """
         if self._undoing or self._restoring:
             return
-        if getattr(self, "_deferred_loading", False):
+        if self._deferred_loading:
             return
 
         # 删除**之前**的通知：此时缓冲区里还有被删内容，先暂存下来。
@@ -245,7 +253,7 @@ class EditorEventsMixin:
         # 若直接用它构造 DeleteCmd，`deleted_text` 会是空 bytes，
         # 而 `DeleteCmd.undo()` 在空内容时直接返回 —— 删除永久不可撤销。
         # 详见 `read_buffer_range` 的说明。
-        if mod_type & QsciScintilla.SC_MOD_BEFOREDELETE:
+        if mod_type & _SC_MOD_BEFOREDELETE:
             try:
                 captured = self.read_buffer_range(position, length)
                 if captured:
@@ -258,7 +266,7 @@ class EditorEventsMixin:
             return
 
         # 只处理插入和删除
-        if not (mod_type & (QsciScintilla.SC_MOD_INSERTTEXT | QsciScintilla.SC_MOD_DELETETEXT)):
+        if not (mod_type & _SC_MOD_MASK):
             return
 
         try:

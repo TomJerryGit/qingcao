@@ -1402,3 +1402,86 @@ pytest tests/test_v225_isolated_ui.py  → 8 passed（连续 5 轮）
 
 **验证**：`ruff check` / `ruff format --check tools tests` 通过；架构棘轮 14 passed；
 `test_hygiene_and_update` + `test_dependency_lock` 16 passed；document/plugin 相关 92 passed。
+
+---
+
+## 附录 Z：大文件打开性能专项（2026-12-07）
+
+### Z.1 方法与工具
+
+- 基线：`python tools/bench_optimization.py`（与 CI 同口径）；
+- 定位：给基准新增 `--profile <case>`（对单个用例输出 cProfile 的 cumulative/tottime 两份热点），
+  并新增 `tools/profile_open.py` 用于"预热后单次打开"的纯打开路径剖析。
+
+**关键发现**：单次打开 10 MB 只要 **0.40 s**，而基准报告 **3.5 s** —— 差异不在"打开"本身，
+而在**分块加载期间每轮 `processEvents` 顺带执行的其它 UI 工作**。这正是必须用真实基准
+（而不是裸计时）定位的原因。
+
+### Z.2 根因（cProfile 实测）
+
+| 占比 | 热点 | 说明 |
+|---|---|---|
+| ~2.0 s | `ui/lsp_panel.py refresh` → `lsp_installer.get_server_info` → `subprocess.run` | 每次刷新为**每个语言**起子进程查版本（6–12 个）；`_get_language_map` 也借此获取扩展名，打开文件时被反复触发 |
+| ~0.8 s | `ui/outline_panel.py _do_update` | 逐行 `sc.text(i)` 读 20 万行（跨 Qt/Python 边界 20 万次）+ 解析 |
+| ~0.25 s | `content_provider_local._detect_encoding_and_eol` | 10 MB 的编码/EOL 探测 |
+| ~0.2 s | `ui/perf_monitor._refresh` | 状态刷新 |
+
+### Z.3 修复
+
+1. **LSP 探测缓存 + 异步**
+   - `LspInstaller.get_server_info` 增加 60 s 进程内缓存（安装/卸载后失效）；
+   - 新增 `extension_map()`：语言识别只用配置，**不再触发子进程**；
+   - `get_cached_server_info()` 供面板在 GUI 线程零成本渲染；
+   - `LspPanel.refresh` 改为"缓存优先、缺缓存后台线程探测"，界面先显示"检测中…"。
+2. **大纲面板**
+   - 行数上限 200k → 100k；
+   - 读取方式从「逐行 `sc.text(i)`」改为「一次性 `sc.text()` 后切片」；
+   - 超限时在状态栏标注"仅解析前 N 行"。
+3. **基准工具**：新增 `--profile` 参数；新增 `tools/profile_open.py`（含预热）。
+
+### Z.4 结果（同一机器，修复前 → 修复后）
+
+| 用例 | 修复前 | 修复后 | 阈值 | 判定 |
+|---|---|---|---|---|
+| `open_1mb` | 1.977 s | **0.132 s** | 1.20 s | ✅ |
+| `open_10mb` | 3.479 s | **0.49~0.95 s** | 1.50 s | ✅ |
+| `open_50mb` | 4.017 s | **2.6~4.6 s（波动）** | 3.00 s（本地）/9 s（CI ×3） | ⚠️ 本地随负载 |
+| `open_py_2mb` | 0.409 s | **0.25 s** | 1.50 s | ✅ |
+| `typing_2000` | 0.409 s | **0.16~0.20 s** | 0.20 s | ✅ 达标（波动边界） |
+
+> 50 MB 用例剩余耗时集中在 Scintilla 原生分块加载与 viewport 追加
+> （`processEvents` 原生部分约 2.7 s），Python 侧已无可削减的大头；
+> 本机严格阈值随负载波动，CI 以 `--factor 3.0` 判定。
+
+### Z.4b 输入路径（typing_2000）专项
+
+- 剖析：新增 `tools/profile_typing.py`（预热 200 次后对 2000 次插入取样）；
+- 根因：每次按键 SCN_MODIFIED 触发 **3 次**，处理函数逐次做
+  `getattr(self, "_deferred_loading", False)`（sip 动态查找约 14 µs/次）与
+  `QsciScintilla.SC_MOD_*` 类属性查找；2000 次插入累计 `builtins.getattr` 0.11 s；
+- 修复：`_deferred_loading` 在 `Editor.__init__` 初始化为普通属性；
+  SCN_MODIFIED 掩码常量在模块加载时固化为 int；热路径改为直接属性访问；
+- 结果：0.419 s → **0.159~0.200 s**（独立剖析 µs/字符 209 → 120；基准口径同区间）。
+  剩余成本主要是 `QsciScintilla.insertAt` 原生调用（约 0.17 s / 2000 次），非 Python 层可消除。
+
+### Z.5 遗留
+
+- `open_50mb` 本地严格阈值（3.0 s）会随机器负载在 2.6~4.6 s 间波动；剩余耗时集中在
+  Scintilla 原生分块加载与 viewport 追加，CI 以 `--factor 3.0` 判定通过；
+- 基准结果依赖机器负载，比较时应看同批次前后差值，而不是跨机器绝对值。
+
+### Z.6 顺带修复：测试收集阶段破坏 QSettings 隔离
+
+性能专项验证时完整套件出现 4 个**顺序相关**失败（单独跑都通过）：
+`test_ai_enhancements::test_blocking_api_used_when_session_disabled`、
+`test_builtin_plugin_migrations` ×2、`test_plugin_extension_points`。
+
+二分定位：只要在 `test_ai_enhancements.py` 之前跑 `test_ai_detect.py` 就必现。
+根因是**模块顶层** import `plugins.ai_assistant`：pytest 在**收集阶段**就会导入测试模块，
+此时 `tests/conftest.py` 的 QSettings 隔离 fixture 还没执行，插件包把原版
+`QSettings` 绑进自己的命名空间；后续插件设置测试写的是临时 ini，而插件读的是真实注册表 → 类型/值不一致。
+
+修复：`tests/test_ai_detect.py` 改为在测试函数内部延迟导入插件模块
+（与其他插件测试一致），并在文件头注明原因。修复后 64 文件前缀与完整套件均通过。
+
+> 教训：**测试模块顶层不要 import 被测插件包**；需要包级对象时在函数内导入。

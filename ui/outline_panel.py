@@ -316,6 +316,18 @@ class OutlinePanel(QDockWidget):
                 self._current_filepath = filepath
                 self._current_language = language
 
+                # 超大文件（>50 万行）直接跳过解析：读取 50 MB 文本 + splitlines
+                # 本身就要 0.6~0.9s，而大纲对这类文件价值有限（性能专项）
+                sc0 = getattr(proxy, "sc", None)
+                total0 = sc0.SendScintilla(sc0.SCI_GETLINECOUNT) if sc0 is not None else 0
+                if total0 > 500_000:
+                    self._current_symbols = []
+                    self._outline_note = "（文件过大，已跳过大纲解析）"
+                    self._provider_count = provider_count
+                    self._render()
+                    return
+
+
                 # P2-C6 + P2-1: 限制读取行数
                 # P2-1: 从偏好读取 large_file_threshold，
                 # 允许用户在首选项里调整（默认 10MB，按 50
@@ -323,7 +335,8 @@ class OutlinePanel(QDockWidget):
                 try:
                     threshold_mb = self.main_window.prefs.get("large_file_threshold", 10)
                     max_lines = int(threshold_mb * 1024 * 1024 / 50)
-                    max_lines = max(5000, min(max_lines, 200000))
+                    # 性能专项：上限从 200k 降到 100k；大文件只需大纲概览
+                    max_lines = max(5000, min(max_lines, 100000))
                 except Exception:
                     max_lines = 50000
 
@@ -333,7 +346,15 @@ class OutlinePanel(QDockWidget):
                     if sc is not None:
                         total = sc.SendScintilla(sc.SCI_GETLINECOUNT)
                         n = min(max_lines, total)
-                        lines = [sc.text(i) for i in range(n)]
+                        # 性能：一次性取全文再切片，避免逐行跨 Qt/Python 边界
+                        # （20 万行逐行 sc.text(i) 约 0.7s，整取再切约 0.1s）
+                        raw = sc.text() or ""
+                        lines = raw.splitlines()
+                        if len(lines) > n:
+                            lines = lines[:n]
+                            self._outline_note = "（文件过大，仅解析前 %d 行）" % n
+                        else:
+                            self._outline_note = ""
                         text = "\n".join(lines)
                     else:
                         text = proxy.get_text()
@@ -712,14 +733,22 @@ class OutlinePanel(QDockWidget):
         total = sum(counts.values())
 
         if total == 0:
-            self.status_label.setText(f"{self._current_language or '未知'} · 无符号")
+            note = getattr(self, "_outline_note", "")
+            text = f"{self._current_language or '未知'} · 无符号"
+            if note:
+                text += " " + note
+            self.status_label.setText(text)
         else:
             parts = [f"{self._current_language or '?'} · {total} 符号"]
             if self._enhanced:
                 for t in ("class", "function", "method"):
                     if t in counts:
                         parts.append(f"{SYMBOL_TYPES.get(t, t)}: {counts[t]}")
-            self.status_label.setText(" · ".join(parts))
+            note = getattr(self, "_outline_note", "")
+            text = " · ".join(parts)
+            if note:
+                text += " " + note
+            self.status_label.setText(text)
 
     # ========================================================
     # 显示/隐藏

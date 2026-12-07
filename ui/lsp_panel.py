@@ -69,7 +69,7 @@ class LspPanel(QDockWidget):
 
         refresh_btn = QPushButton("🔄")
         refresh_btn.setFixedWidth(32)
-        refresh_btn.clicked.connect(self.refresh)
+        refresh_btn.clicked.connect(lambda: self.refresh(force=True))
         toolbar.addWidget(refresh_btn)
 
         toolbar.addStretch()
@@ -154,35 +154,68 @@ class LspPanel(QDockWidget):
             }
         """)
 
-    def refresh(self):
-        """刷新状态"""
+    def refresh(self, force=False):
+        """刷新状态。
+
+        - 默认只读缓存渲染（GUI 线程零成本；未探测的显示"检测中…"）；
+        - `force=True` 且面板可见时才真正探测（同步，一次 0.2~1s，随后缓存 60s）。
+
+        为什么不用后台线程：子进程探测期间会有 Qt 对象在非 GUI 线程上被 GC，
+        完整套件下实测触发过 0xC0000005（崩溃栈：threading + Garbage-collecting）。
+        """
+        infos = {}
+        pending = []
+        for lang in self.installer.list_languages():
+            cached = self.installer.get_cached_server_info(lang)
+            if cached is None:
+                pending.append(lang)
+            else:
+                infos[lang] = cached
+        if force and pending and self.isVisible():
+            for lang in pending:
+                try:
+                    infos[lang] = self.installer.get_server_info(lang)
+                except Exception:
+                    infos[lang] = {"installed": False, "version": "", "language": lang}
+            pending = []
+        self._populate(infos, pending)
+
+    def _populate(self, infos, pending):
+        """按已知信息渲染表格；pending 显示"检测中…"。"""
         self.tree.clear()
-
-        # 获取所有语言
-        languages = self.installer.list_languages()
-
+        languages = list(infos.keys()) + list(pending)
         active_count = 0
         for lang in languages:
-            info = self.installer.get_server_info(lang)
-
+            info = infos.get(lang) or {
+                "installed": False,
+                "version": "",
+                "language": lang,
+            }
+            checking = lang in pending
             item = QTreeWidgetItem(self.tree)
-            item.setText(0, "✓" if info["installed"] else "✗")
-            item.setForeground(0, QColor("#7ec850" if info["installed"] else "#f14c4c"))
-
+            item.setText(0, "…" if checking else ("✓" if info["installed"] else "✗"))
+            item.setForeground(
+                0, QColor("#888888" if checking else ("#7ec850" if info["installed"] else "#f14c4c"))
+            )
             item.setText(1, lang)
-            item.setText(2, "已安装" if info["installed"] else "未安装")
-            item.setText(3, info["version"] or "-")
-
+            item.setText(2, "检测中…" if checking else ("已安装" if info["installed"] else "未安装"))
+            item.setText(3, "…" if checking else (info.get("version") or "-"))
             item.setData(0, Qt.UserRole, info)
             item.setData(0, Qt.UserRole + 1, lang)
-
             if info["installed"]:
                 active_count += 1
 
-        self.status_label.setText(f"{active_count}/{len(languages)} 已安装")
-
-        # 当前文件
+        total = len(languages)
+        if pending:
+            self.status_label.setText(f"{active_count}/{total} 已安装（待检测 {len(pending)}）")
+        else:
+            self.status_label.setText(f"{active_count}/{total} 已安装")
         self._update_current()
+
+    def showEvent(self, event):
+        """面板显示时才做一次真实探测（隐藏时零成本）。"""
+        super().showEvent(event)
+        QTimer.singleShot(0, lambda: self.refresh(force=True))
 
     def _update_current(self):
         """更新当前文件状态"""
@@ -233,12 +266,8 @@ class LspPanel(QDockWidget):
             self.current_label.setText(f"(错误: {e})")
 
     def _get_language_map(self):
-        """获取语言-扩展名映射"""
-        result = {}
-        for lang in self.installer.list_languages():
-            info = self.installer.get_server_info(lang)
-            result[lang] = info["extensions"]
-        return result
+        """获取语言-扩展名映射（纯配置读取，不触发版本探测/子进程）"""
+        return self.installer.extension_map()
 
     def _on_item_double_clicked(self, item, column):
         """双击"""
@@ -365,7 +394,7 @@ class LspInstallerDialog(QDialog):
         btn_layout.addWidget(install_all_btn)
 
         refresh_btn = QPushButton("🔄 刷新")
-        refresh_btn.clicked.connect(self.refresh)
+        refresh_btn.clicked.connect(lambda: self.refresh(force=True))
         btn_layout.addWidget(refresh_btn)
 
         btn_layout.addStretch()

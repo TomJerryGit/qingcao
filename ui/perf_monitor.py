@@ -199,6 +199,20 @@ class PerfMonitor(QDockWidget):
         if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == nbytes:
             return int(cached[1]), nbytes
 
+        # 性能：优先用 Scintilla 原生计数（SCI_COUNTCHARACTERS=2378），
+        # 避免为大文件整篇解码（50 MB 文本 sc.text() 约 0.4 s）。
+        try:
+            sci_count = getattr(sc, "SCI_COUNTCHARACTERS", 2378)
+            chars = int(sc.SendScintilla(sci_count))
+            if chars > 0 or nbytes == 0:
+                try:
+                    sc._qc_char_count_cache = (nbytes, chars)
+                except Exception:
+                    pass
+                return chars, nbytes
+        except Exception:
+            pass
+
         chars = len(sc.text())
         try:
             # 私有缓存挂在控件上：控件销毁即回收，不会造成额外内存驻留

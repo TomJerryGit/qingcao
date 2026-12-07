@@ -12,6 +12,7 @@
 - event_bus: 隔离的 EventBus
 """
 
+import gc
 import os
 
 
@@ -50,6 +51,29 @@ import shutil
 import tempfile
 
 import pytest
+
+
+# ============================================================
+# GC 控制（稳定性，2026-12）：避免自动 GC 落在模块 import 中途
+#
+# 完整套件偶发 0xC0000005，崩溃栈为：
+#   sound_manager_common.py import → create_module → Garbage-collecting
+# 即 GC 在 import 期间触发了某个对象的析构。这里把 GC 固定到测试边界：
+#   * 会话开始 freeze（已存在对象移出 GC 扫描范围）；
+#   * 每个用例结束后显式 collect（在主线程、安全点）。
+# ============================================================
+@pytest.fixture(scope="session", autouse=True)
+def _gc_safety():
+    gc.collect()
+    gc.freeze()
+    yield
+    gc.unfreeze()
+
+
+@pytest.fixture(autouse=True)
+def _gc_between_tests():
+    yield
+    gc.collect()
 
 
 # 确保项目根目录在 sys.path

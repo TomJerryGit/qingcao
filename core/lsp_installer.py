@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QObject, pyqtSignal
@@ -110,6 +111,24 @@ class LspInstaller(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        # 性能专项（2026-12-07）：get_server_info 会为每个语言起子进程查版本
+        # （每次 ~15ms，12 个语言就是 0.2s；打开大文件时被刷新反复调用会放大到秒级）。
+        # 这里做进程内缓存：安装/卸载时失效，其余情况 60s 内复用。
+        self._info_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._cache_ttl = 60.0
+
+    def clear_cache(self) -> None:
+        """安装状态变化后调用（安装/卸载完成时失效）。"""
+        self._info_cache.clear()
+
+    def extension_map(self) -> Dict[str, List[str]]:
+        """语言 → 扩展名映射（纯配置读取，不起子进程）。
+
+        面板做语言识别只需要这个，不应该触发版本探测。
+        """
+        return {
+            lang: list(cfg.get("extensions", [])) for lang, cfg in LSP_SERVERS.items()
+        }
 
     # ========================================================
     # 检测
@@ -227,6 +246,13 @@ class LspInstaller(QObject):
         t.start()
 
     def _install_worker(self, language: str):
+        """安装工作线程入口：结束后失效缓存，避免版本信息陈旧。"""
+        try:
+            self._install_worker_impl(language)
+        finally:
+            self.clear_cache()
+
+    def _install_worker_impl(self, language: str):
         """安装工作线程"""
         self.install_started.emit(language)
 
@@ -286,10 +312,21 @@ class LspInstaller(QObject):
         """列出支持的语言"""
         return list(LSP_SERVERS.keys())
 
+    def get_cached_server_info(self, language: str) -> Optional[Dict[str, Any]]:
+        """只读缓存（过期返回 None），供面板在 GUI 线程快速渲染。"""
+        cached = self._info_cache.get(language)
+        if cached and time.time() - cached[0] < self._cache_ttl:
+            return dict(cached[1])
+        return None
+
     def get_server_info(self, language: str) -> Dict[str, Any]:
-        """获取服务器信息"""
+        """获取服务器信息（带进程内缓存，避免反复起子进程探测版本）"""
+        now = time.time()
+        cached = self._info_cache.get(language)
+        if cached and now - cached[0] < self._cache_ttl:
+            return dict(cached[1])
         config = LSP_SERVERS.get(language, {})
-        return {
+        info = {
             "language": language,
             "name": config.get("name", language),
             "command": config.get("command", ""),
@@ -299,6 +336,8 @@ class LspInstaller(QObject):
             "version": self.get_version(language),
             "install_method": self.get_install_method(language),
         }
+        self._info_cache[language] = (now, dict(info))
+        return info
 
     def dump(self) -> str:
         """导出状态"""

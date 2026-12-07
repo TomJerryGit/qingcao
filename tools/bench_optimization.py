@@ -184,6 +184,12 @@ def main():
     parser.add_argument(
         "--auto", action="store_true", help="按当前系统负载自动放大容差（智能降级）"
     )
+    parser.add_argument(
+        "--profile",
+        nargs="*",
+        default=[],
+        help="对这些用例额外输出 cProfile 热点（如 --profile open_10mb）",
+    )
     args = parser.parse_args()
 
     if args.auto:
@@ -354,7 +360,21 @@ def main():
         for name, path, expect_lines in cases:
             while win.tabs.count():
                 win.tabs.close_tab(0)
-            pr = measure(name, lambda p=path: _open_and_wait(p))
+            if name in args.profile:
+                import cProfile
+                import pstats
+
+                prof = cProfile.Profile()
+                t0 = time.perf_counter()
+                prof.enable()
+                pr = _open_and_wait(path)
+                prof.disable()
+                RESULTS[name] = round(time.perf_counter() - t0, 4)
+                print("  %-24s %8.3f s  (cProfile)" % (name, RESULTS[name]))
+                pstats.Stats(prof).sort_stats("cumulative").print_stats(25)
+                pstats.Stats(prof).sort_stats("tottime").print_stats(20)
+            else:
+                pr = measure(name, lambda p=path: _open_and_wait(p))
             app.processEvents()
             lines = pr.sc.lines() if pr is not None else -1
             print(

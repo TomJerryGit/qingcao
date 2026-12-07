@@ -10,7 +10,7 @@ def apply_idle_state(dlg):
         dlg.status_label.setText("就绪：选择代码后执行 AI 动作，或在下方继续追问")
     else:
         dlg.status_label.setText(
-            "未关联文档：打开文件后执行 AI 动作会自动带上全文；也可在下方粘贴内容提问"
+            "就绪：未关联文档——打开文件后执行 AI 动作会自动带上全文；也可在下方粘贴内容提问"
         )
     dlg.status_label.setStyleSheet("color: #888; padding: 4px; font-size: 12px;")
     dlg.progress.setVisible(False)
