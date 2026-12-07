@@ -307,7 +307,10 @@ class AIResultDialog(QDialog):
         # 清掉追加缓冲，避免后续片段拼到旧文本上
         self._chunk_start = None
         self._chunk_buf = ""
-        self._result_text += "\n\n---\n\n**（新会话开始，上下文已清空）**\n\n"
+        # 连续点「新会话」时不要重复堆同一行提示
+        notice = "**（新会话开始，上下文已清空）**"
+        if not self._result_text.rstrip().endswith(notice):
+            self._result_text += "\n\n---\n\n" + notice + "\n\n"
         try:
             self.browser.setMarkdown(self._result_text)
         except Exception:
