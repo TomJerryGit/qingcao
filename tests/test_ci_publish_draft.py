@@ -41,3 +41,12 @@ def test_script_creates_draft_before_assets_and_publishes_after():
     check_at = text.index("Release 缺少资产")
     publish_at = text.index("草稿已发布")
     assert check_at < publish_at
+
+
+def test_validation_uses_release_id_not_tag():
+    """草稿 Release 在 /releases/tags/ 上是 404，校验必须按 id。"""
+    text = open(os.path.join(ROOT, "tools", "ci_publish_release.py"), encoding="utf-8").read()
+    assert '"%s/releases/%s" % (base, rel_id)' in text
+    assert "def find_release()" in text
+    # 复用已存在的草稿时不能提前发布
+    assert 'patch_payload = draft_payload if rel.get("draft") else payload' in text

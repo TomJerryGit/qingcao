@@ -349,15 +349,30 @@ def main():
         "utf-8"
     )
     base = "%s/repos/%s" % (API, repo)
-    status, rel = api_request("GET", "%s/releases/tags/%s" % (base, tag), token)
-    if status == 404:
+
+    def find_release():
+        """按 tag 找 Release；草稿只能从列表里找到（tags 端点对草稿返回 404）。"""
+        status, rel = api_request("GET", "%s/releases/tags/%s" % (base, tag), token)
+        if status != 404:
+            return rel
+        status, items = api_request("GET", "%s/releases?per_page=50" % base, token)
+        if status == 200 and isinstance(items, list):
+            for item in items:
+                if item.get("tag_name") == tag:
+                    return item
+        return None
+
+    rel = find_release()
+    if rel is None:
         status, rel = api_request("POST", "%s/releases" % base, token, data=draft_payload)
         print("[release] 已创建草稿 Release（资产上传后才对外发布）")
     else:
+        # 已存在草稿时继续用草稿 payload，避免 PATCH 时提前对外发布（Z-3 顺序）
+        patch_payload = draft_payload if rel.get("draft") else payload
         status, rel = api_request(
-            "PATCH", "%s/releases/%s" % (base, rel["id"]), token, data=payload
+            "PATCH", "%s/releases/%s" % (base, rel["id"]), token, data=patch_payload
         )
-        print("[release] 已更新 Release")
+        print("[release] 已更新 Release（draft=%s）" % bool(rel.get("draft")))
     rel_id = rel.get("id")
     if not rel_id:
         raise SystemExit("[release] Release id 缺失: %r" % (rel,))
@@ -371,7 +386,9 @@ def main():
             print("[release] 资产已存在，跳过: %s" % name)
             continue
         upload_asset(token, repo, rel_id, p)
-    status, rel2 = api_request("GET", "%s/releases/tags/%s" % (base, tag), token)
+    # 审计 Z-4：校验必须按 release id 查——草稿 Release 在 tags 端点上是 404，
+    # 之前用 tags 端点校验，会把刚上传的资产误判为"全部缺失"。
+    status, rel2 = api_request("GET", "%s/releases/%s" % (base, rel_id), token)
     names = {a.get("name") for a in (rel2.get("assets") or [])}
     missing = [n for n in needed if n not in names]
     if missing:
