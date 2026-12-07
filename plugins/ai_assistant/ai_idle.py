@@ -17,6 +17,9 @@ def apply_idle_state(dlg):
     dlg.cancel_btn.setVisible(False)
     dlg.follow_edit.setEnabled(True)
     dlg.follow_btn.setEnabled(True)
+    attach_btn = getattr(dlg, "attach_btn", None)
+    if attach_btn is not None:
+        attach_btn.setEnabled(True)
     dlg.copy_btn.setEnabled(bool(dlg._result_text))
     for name in ("replace_btn", "insert_btn", "diff_btn"):
         btn = getattr(dlg, name, None)

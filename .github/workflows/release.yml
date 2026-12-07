@@ -221,7 +221,19 @@ jobs:
           if (Test-Path $err) {
             Get-Content $err -Encoding UTF8 | Tee-Object -FilePath "D:\actions-runner\release.log" -Append
           }
-          if ($rc -ne 0) { throw "release failed: rc=$rc" }
+          # 审计 Z-5：v2.26.48 实测"发布成功（RELEASE_OK）但步骤 exit 1"。
+          # 原因：Start-Process 的 ExitCode 可能为 $null，且 GitHub 的 powershell
+          # 包装会在末尾 `exit $LASTEXITCODE`（继承到非零值）。
+          # 这里显式归一化，并以日志里的成功标记兜底，最后 `exit 0` 固定退出码。
+          if ($null -eq $rc) {
+            if (Select-String -Path $out -SimpleMatch "RELEASE_OK" -Quiet) {
+              $rc = 0
+            } else {
+              $rc = 1
+            }
+          }
+          if ([int]$rc -ne 0) { throw "release failed: rc=$rc" }
+          exit 0
 
       - name: Verify release assets
         shell: powershell

@@ -38,8 +38,8 @@
 
 ## 已知限制
 
-- `typing_2000` 仍高于本地严格阈值 0.20 s（CI 以 `--factor 3.0` 运行，通过）；
-- `open_50mb` 2.62 s 距阈值余量仍偏小；
+- `typing_2000` 本机 0.16~0.20 s（严格阈值 0.20 s，随机器负载波动）；CI 用 `--factor 3.0` 判定；
+- `open_50mb` 本机 2.6~4.6 s 波动（剩余为 Scintilla 原生分块加载），CI 用 `--factor 3.0` 判定；
 - 隔离调试器断点 e2e 与远程面板刷新用例仍在 `tests/flaky_quarantine.json`；
 - Authenticode 未启用（按决定不做）。
 

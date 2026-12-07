@@ -618,6 +618,32 @@ class Plugin(OllamaPanelMixin, InlineCompleterMixin, PluginBase):
             self.api.log(f"获取上下文失败: {e}", "error")
             return ("", "", "")
 
+    def _current_document_text(self):
+        """返回 (当前编辑器全文, 文件路径)，供追问"附带当前文件"使用。"""
+        try:
+            editor = self.api.current_editor()
+            if editor is None or editor.sc is None:
+                return ("", "")
+            filepath = ""
+            if getattr(editor, "document", None):
+                filepath = editor.document.filepath or ""
+            return (editor.sc.text() or "", filepath)
+        except Exception:
+            return ("", "")
+
+    def _current_document_size(self):
+        """返回 (字节长度, 文件路径)：只读长度，避免为发送摘要复制整篇文本。"""
+        try:
+            editor = self.api.current_editor()
+            if editor is None or editor.sc is None:
+                return (0, "")
+            filepath = ""
+            if getattr(editor, "document", None):
+                filepath = editor.document.filepath or ""
+            return (int(editor.sc.length()), filepath)
+        except Exception:
+            return (0, "")
+
     def _ensure_client(self) -> bool:
         """确保 AI 客户端可用"""
         if not _AI_CLIENT_OK:
@@ -734,6 +760,9 @@ class Plugin(OllamaPanelMixin, InlineCompleterMixin, PluginBase):
         dlg._max_tokens = tokens_for(token_tier)
         dlg._system_prompt = system_prompt
         dlg._action_title = title
+        # "附带当前文件"的数据源：每次追问都取最新活动编辑器
+        dlg._doc_text_provider = self._current_document_text
+        dlg._doc_size_provider = self._current_document_size
 
         # ---- 结果缓存 ----
         #

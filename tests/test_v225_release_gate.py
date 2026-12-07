@@ -65,6 +65,9 @@ def test_release_publish_has_timeout_and_unbuffered_log():
     assert "WaitForExit(900000)" in text
     assert "PYTHONUNBUFFERED" in text
     assert "-u" in text
+    # Z-5：发布成功后步骤必须显式 exit 0（避免 $LASTEXITCODE 继承导致假失败）
+    assert "RELEASE_OK" in text
+    assert "exit 0" in text
 
 
 def test_release_job_timeout_is_bounded():

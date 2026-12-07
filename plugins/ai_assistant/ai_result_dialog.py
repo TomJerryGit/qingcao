@@ -7,6 +7,7 @@ from PyQt5.QtCore import QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (
     QDialogButtonBox,
+    QFileDialog,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -14,12 +15,14 @@ from PyQt5.QtWidgets import (
 
 from core.plugin_i18n import tr
 
+from .ai_attach_mixin import AttachmentMixin
 from .ai_common import *  # noqa: F401,F403,F405
+from .ai_context import MAX_FILES
 from .ai_links import external_link_allowed
 from .ai_worker import AIWorker
 
 
-class AIResultDialog(QDialog):
+class AIResultDialog(AttachmentMixin, QDialog):
     """
     AI 结果展示对话框。
 
@@ -70,6 +73,8 @@ class AIResultDialog(QDialog):
         # 键：文件的绝对路径；未保存的新文件用 "(未命名)" 作为键。
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._active_key = ""
+        # 追问时可附加的参考文件（只读；独立于按文件归档的会话）
+        self._init_attachments()
         # 生成期间被切走的会话：其继续到达的片段只累积、不显示，
         # 等切回来时一次性呈现（避免片段串到别的文件窗口里）。
         self._background_bufs: Dict[str, str] = {}
@@ -120,10 +125,14 @@ class AIResultDialog(QDialog):
         self.follow_edit.setEnabled(False)
         follow_row.addWidget(self.follow_edit, 1)
 
+        self._create_attach_button(follow_row)
+
         self.follow_btn = QPushButton("➤ 追问")
         self.follow_btn.clicked.connect(self._on_follow_up)
         self.follow_btn.setEnabled(False)
         follow_row.addWidget(self.follow_btn)
+
+        self._create_include_check(follow_row)
 
         self.multi_turn_check = QCheckBox("记住上下文")
         self.multi_turn_check.setChecked(True)
@@ -141,6 +150,9 @@ class AIResultDialog(QDialog):
         self.new_session_btn.clicked.connect(self.start_new_session)
         follow_row.addWidget(self.new_session_btn)
         layout.addLayout(follow_row)
+        self._create_attach_bar(layout)
+        self._create_send_hint(layout)
+        self._create_quick_templates(layout)
 
         # 按钮
         btn_layout = QHBoxLayout()
@@ -167,6 +179,7 @@ class AIResultDialog(QDialog):
             self.diff_btn.setEnabled(False)
             btn_layout.addWidget(self.diff_btn)
 
+        self._create_result_controls(btn_layout)
         btn_layout.addStretch()
 
         self.cancel_btn = QPushButton("取消")
@@ -304,6 +317,7 @@ class AIResultDialog(QDialog):
         if self._active_key in self._sessions:
             self._sessions[self._active_key]["history"] = []
         self._background_bufs.pop(self._active_key, "")
+        self._clear_attachments()
         # 清掉追加缓冲，避免后续片段拼到旧文本上
         self._chunk_start = None
         self._chunk_buf = ""
@@ -524,17 +538,6 @@ class AIResultDialog(QDialog):
     # --------------------------------------------------------
     # 多轮追问
     # --------------------------------------------------------
-    def _build_follow_prompt(self, question: str) -> str:
-        """把追问与原代码上下文组合。
-
-        首轮已经通过历史记录了原代码，但历史会被裁剪（默认 10 轮），
-        所以追问时**重新附上代码**更稳妥，也便于模型定位。
-        """
-        code = getattr(self, "_code_context", "") or ""
-        if not code.strip():
-            return question
-        return "最初分析的代码：\n```\n%s\n```\n\n%s" % (code, question)
-
     def _on_follow_up(self):
         """发送追问（在同一对话框内继续对话）"""
         if self._worker is not None and self._worker.isRunning():
@@ -569,6 +572,7 @@ class AIResultDialog(QDialog):
         self.follow_edit.clear()
         self.follow_edit.setEnabled(False)
         self.follow_btn.setEnabled(False)
+        self.attach_btn.setEnabled(False)
         self.progress.setRange(0, 0)
         self.cancel_btn.setVisible(True)
         self._start_waiting("追问中")
