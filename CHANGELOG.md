@@ -1,6 +1,44 @@
 ## [Unreleased]
 
+## [2.26.47] - 2026-12-07
+
+本版接续 v2.26.45，合并了原计划随 v2.26.46 发布但在发布环节受阻的全部改动
+（v2.26.46 未产生 Release）。
+
+### AI 助手
+
+- 配置对话框新增「🔍 自动识别」：探测本机 Ollama / LM Studio / vLLM / LocalAI，
+  以及 OPENAI_API_KEY 等环境变量；结果只填表，手工配置始终可用；
+- 404 提示可操作化：Ollama 缺模型时直接给出 `ollama list` / `ollama pull <模型>`，
+  其他 Provider 显示 Provider/Model/base_url。
+
+### 安全
+
+- 外链协议白名单统一到 `core/safe_links.py`（http/https），覆盖插件市场列表/详情、
+  Markdown 预览与 AI 结果；
+- 宿主 HTTP 代理限制响应与流式数据大小（4 MiB / 8 MiB）。
+
+### 发布与 CI
+
+- 发布步骤加 15 分钟硬超时 + 无缓冲日志；job 超时收紧到 60 分钟；
+- 发布改为「先建草稿 → 上传资产 → 校验齐全 → 再发布」，失败不再留下空 Release；
+- 自托管 runner 清理被忽略的生成文件（旧 installer_version.iss / 旧 ZIP / 旧安装包）；
+- `requirements-linux-ci.txt` 依赖审计转为阻断。
+
+### 稳定性
+
+- 插件子进程 RPC 重入不再丢宿主回调（隔离调试器 15s 超时根因）；
+- 远程面板 refresh 增加 `_stopping` 守卫（降低 teardown 竞态崩溃概率）。
+
+### 工具
+
+- `push.cmd` / `tools/push_release.py`：一键预检、提交、推送、打/移 tag。
+
 ## [2.26.46] - 2026-12-04
+
+> 该版本未产生 Release（发布环节受阻），内容已并入 v2.26.47。
+
+## [2.26.45] - 2026-12-04
 
 ### 安全
 
