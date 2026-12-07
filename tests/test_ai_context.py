@@ -1,15 +1,35 @@
 # -*- coding: utf-8 -*-
-"""AI 对话附加文件上下文（多文件）"""
+"""AI 对话附加文件上下文（多文件）
+
+⚠ 不要在模块顶层 import 插件包：pytest 在**收集阶段**就会导入测试模块，
+那时 conftest 的 QSettings 隔离 fixture 还没生效，插件包会绑定真实注册表，
+导致后续插件设置类测试出现顺序相关失败（实测 `assert 'true' is True`）。
+这里用 autouse fixture 在测试运行时再导入并注入模块级名字。
+"""
 
 import os
 
-from plugins.ai_assistant.ai_context import (
-    MAX_FILE_CHARS,
-    describe,
-    format_attachments,
-    load_attachment,
-    merge_budget,
-)
+import pytest
+
+
+MAX_FILE_CHARS = None
+describe = None
+format_attachments = None
+load_attachment = None
+merge_budget = None
+
+
+@pytest.fixture(autouse=True)
+def _lazy_ai_context_imports():
+    global MAX_FILE_CHARS, describe, format_attachments, load_attachment, merge_budget
+    from plugins.ai_assistant import ai_context as ctx
+
+    MAX_FILE_CHARS = ctx.MAX_FILE_CHARS
+    describe = ctx.describe
+    format_attachments = ctx.format_attachments
+    load_attachment = ctx.load_attachment
+    merge_budget = ctx.merge_budget
+    yield
 
 
 def _write(tmp_path, name, text):
