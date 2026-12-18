@@ -1,4 +1,4 @@
-# 第三方组件许可与来源清单（QingCao Editor v2.26.50）
+# 第三方组件许可与来源清单（QingCao Editor v2.26.51）
 
 > 最后更新：2026-12-18。依据：`requirements-lock.txt`（27 个锁定包，含 sha256）与当前
 > Windows 构建环境的 `importlib.metadata`。许可证字段来自包元数据。**本文件不是法律意见**；

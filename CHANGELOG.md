@@ -1,5 +1,36 @@
 ## [Unreleased]
 
+## [2.26.51] - 2026-12-18
+
+### 许可与合规（GPLv3，方案 B）
+
+- 自有代码保持 MIT；因发行版包含 PyQt5、QScintilla（GPLv3/商业双许可），安装包、
+  便携 ZIP 与源码归档整体按 GNU GPL v3 分发。新增 `COPYING`、`COPYING.LESSER`
+  （Qt 5 的 LGPLv3 全文）与 `LICENSE_DISTRIBUTION.txt` 发行版许可说明；
+- `build.py` / `build_installer.py` / `installer.iss` 让发行目录、ZIP 与安装器携带
+  `LICENSE`、`COPYING`、`COPYING.LESSER`、`LICENSE_DISTRIBUTION.txt`、`THIRD_PARTY_NOTICES.md`，
+  缺失即构建失败；安装器许可页改为显示发行版许可说明；
+- 每个 Release 新增 `QingCaoEditor-v<version>-source.zip` 对应源码归档（含构建脚本、
+  依赖锁、许可文件与 `SOURCE_MANIFEST.json`）；发布前、发布中（`ci_publish_release.py`）
+  与发布后（`release_verify.py`）都检查源码归档与许可文件；
+- `THIRD_PARTY_NOTICES.md` 更新为 27 个锁定包的正式清单，并给出 PyQt5、QScintilla、
+  Qt 的上游源码入口。正式对外分发前仍建议法务复核。
+
+### 质量门禁与工程
+
+- i18n：`--check` 新增「整库模板覆盖率 / 重点 UI 覆盖率」只升不降门禁
+  （`tools/i18n_baseline.json`，en 14.0/41.3、zh_TW 100/95.0、ja/ko 12.3/34.9）；
+- 异常债务：新增 `tools/check_exception_debt.py` 与基线，宽泛异常/静默 pass 基线
+  按完整统计从 2,457/982 收紧到 2,456/976；文档/保存/会话/密钥存储/插件信任等关键路径
+  的 print 改为 logging；
+- `app/main_run.py` 的 `main()` 从 752 行拆为 26 行（15 个阶段 helper），文件保持 <800 行；
+- 5 个写仓库 `data/` 的测试改用 `tmp_path`；CI 的 PR 测试 job 加 `pytest-cov`，
+  覆盖率底线 45%（本机 Windows 实测 48.5%）；
+- `requirements-lock.txt` 扩为完整传递依赖锁（27 包、全部带 sha256、保留 marker）；
+- 性能数据 JSON 增加 `version / commit / timestamp / platform / factor` 元数据，
+  归档 `docs/perf/perf_v2.26.50_2026-12-18.json` 并写入带版本的 `perf_history.jsonl` 记录；
+- 新增评估/整改文档与 4 组回归测试（i18n 门禁、异常基线、main 拆分、性能元数据、GPL 合规）。
+
 ## [2.26.50] - 2026-12-07
 
 ### 稳定性
