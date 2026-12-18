@@ -139,7 +139,13 @@
 `python build_installer.py` 用 Inno Setup 编译成功（安装器 44.1 MB，LicenseFile 取新的许可页）；
 生成 `dist/QingCaoEditor-v2.26.50-source.zip`（1,317 文件 / 4.40 MB）与便携 ZIP 后，
 `python tools/check_release_licenses.py` 对目录 + 两个 ZIP 通过；`ci_publish_release.py --dry-run`
-的资产列表出现 `source.zip`。（只差 GitHub 上传；CI 的签名/下载验签未在本机跑。）
+的资产列表出现 `source.zip`。
+
+随后已把 v2.26.51 推送到 GitHub 并成功发布：Release 工作流 `50245262590` **success**（5 个资产）；
+`python tools/release_verify.py --tag v2.26.51 --download-sha --verify-sig` 实际下载复核
+**PASS OK assets=5**（SHA256、Ed25519 与两个 ZIP 的许可文件均通过），详见
+[release_verification_v2.26.51.md](release_verification_v2.26.51.md)。完整锁曾因 Security Audit
+发现 `certifi 2026.7.22` 有 `PYSEC-2026-4320` 而升级为 2026.11.20，重跑 Security Audit 通过。
 
 ---
 
