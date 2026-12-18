@@ -7,11 +7,13 @@
 import ast
 import io
 import json
+import logging
 import os
 import sys
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+logger = logging.getLogger("QingCao.PluginGuard")
 
 HIGH_RISK_MODULES = {"ctypes", "subprocess", "multiprocessing", "_winapi", "winreg"}
 MEDIUM_RISK_MODULES = {"socket", "pickle", "marshal", "shutil", "sqlite3"}
@@ -48,7 +50,7 @@ def trusted_plugins(path=None):
             elif isinstance(item, dict) and item.get("name"):
                 names.add(item["name"])
     except Exception:
-        pass
+        logger.warning("读取可信插件允许列表失败: %s（按空信任列表继续）", p, exc_info=True)
     if path is None:
         _TRUSTED_CACHE = names
     return names
@@ -164,7 +166,6 @@ def audit_all(plugin_root=None):
 
 def install_audit_guard(logger=None):
     """运行时告警（仅告警）：插件栈内 import 高危模块/调用危险 API 时记录一次。"""
-    import logging
     import traceback
 
     log = logger or logging.getLogger("QingCao.PluginGuard")

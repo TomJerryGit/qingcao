@@ -5,7 +5,8 @@ import os
 import time
 
 
-def test_first_run_to_sample(qapp):
+def test_first_run_to_sample(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("QINGCAO_SAMPLES_DIR", str(tmp_path))
     from ui.first_run_wizard import FirstRunWizard, apply_wizard_selections
     from ui.main_window import MainWindow
 

@@ -45,6 +45,7 @@
 """
 
 import json
+import logging
 import os
 import sys
 import threading
@@ -52,6 +53,9 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QObject, QSettings, pyqtSignal
+
+
+logger = logging.getLogger("QingCao.SecureStorage")
 
 
 # ============================================================
@@ -150,14 +154,14 @@ class SecureStorage(QObject):
         if os.environ.get(ENV_DISABLE_KEYRING, "").lower() in ("1", "true", "yes"):
             self._backend = StorageBackend.DISABLED
             self._keyring_available = False
-            print("[SecureStorage] 已通过环境变量禁用（测试模式）")
+            logger.info("已通过环境变量禁用（测试模式）")
             return
 
         # 2. 环境变量强制明文
         if os.environ.get(ENV_FORCE_PLAINTEXT, "").lower() in ("1", "true", "yes"):
             self._backend = StorageBackend.PLAINTEXT
             self._keyring_available = False
-            print("[SecureStorage] 已通过环境变量强制使用明文存储")
+            logger.info("已通过环境变量强制使用明文存储")
             return
 
         # 3. 尝试导入 keyring
@@ -177,8 +181,7 @@ class SecureStorage(QObject):
                     self._keyring_module = keyring
                     self._keyring_available = True
                     self._backend = StorageBackend.KEYRING
-                    print(f"[SecureStorage] 已启用 keyring 后端: "
-                          f"{keyring.get_keyring().__class__.__name__}")
+                    logger.info("已启用 keyring 后端: %s", keyring.get_keyring().__class__.__name__)
                     return
             except KeyringError as e:
                 self._keyring_error = str(e)
@@ -198,7 +201,7 @@ class SecureStorage(QObject):
             f"原因: {self._keyring_error or '未知'}\n"
             f"建议: pip install keyring"
         )
-        print(f"[SecureStorage] 降级到明文存储。{warning}")
+        logger.warning("降级到明文存储。%s", warning)
         self.security_warning.emit(warning)
 
     # ========================================================
@@ -223,7 +226,7 @@ class SecureStorage(QObject):
                 if self._keyring_module:
                     name = self._keyring_module.get_keyring().__class__.__name__
             except Exception:
-                pass
+                logger.debug("获取 keyring 后端名称失败", exc_info=True)
             return f"系统密钥环 ({name})"
         elif self._backend == StorageBackend.PLAINTEXT:
             return "明文存储（不安全）"
@@ -271,7 +274,7 @@ class SecureStorage(QObject):
             return True
 
         except Exception as e:
-            print(f"[SecureStorage] 保存 {key} 失败: {e}")
+            logger.exception("保存 %s 失败", key)
             return False
 
     def load(self, key: str, default: str = "") -> str:
@@ -320,7 +323,7 @@ class SecureStorage(QObject):
             return value
 
         except Exception as e:
-            print(f"[SecureStorage] 读取 {key} 失败: {e}")
+            logger.exception("读取 %s 失败", key)
             return default
 
     def delete(self, key: str) -> bool:
@@ -344,7 +347,7 @@ class SecureStorage(QObject):
                     )
                 except Exception:
                     # 键不存在也是正常的
-                    pass
+                    logger.debug("删除 keyring 条目 %s 失败（可能本就不存在）", key, exc_info=True)
             elif self._backend == StorageBackend.PLAINTEXT:
                 self._plaintext_settings.remove(PLAINTEXT_PREFIX + key)
                 self._plaintext_settings.sync()
@@ -356,7 +359,7 @@ class SecureStorage(QObject):
             return True
 
         except Exception as e:
-            print(f"[SecureStorage] 删除 {key} 失败: {e}")
+            logger.exception("删除 %s 失败", key)
             return False
 
     def exists(self, key: str) -> bool:
@@ -428,12 +431,12 @@ class SecureStorage(QObject):
                 if delete_source:
                     settings.remove(key)
                     settings.sync()
-                print(f"[SecureStorage] 已迁移 {key} 从明文到 {self.backend}")
+                logger.info("已迁移 %s 从明文到 %s", key, self.backend)
                 self.migration_completed.emit(1)
                 return True
 
         except Exception as e:
-            print(f"[SecureStorage] 迁移 {key} 失败: {e}")
+            logger.exception("迁移 %s 失败", key)
 
         return False
 
@@ -458,7 +461,7 @@ class SecureStorage(QObject):
 
             return count
         except Exception as e:
-            print(f"[SecureStorage] AI 迁移失败: {e}")
+            logger.exception("AI 迁移失败")
             return 0
 
     # ========================================================

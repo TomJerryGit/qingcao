@@ -12,6 +12,9 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from check_release_licenses import missing_in_zip  # noqa: E402
+
 
 API = "https://api.github.com"
 
@@ -21,6 +24,7 @@ def expected(version):
         "zip": "QingCaoEditor-v%s-windows.zip" % version,
         "sha": "QingCaoEditor-v%s-windows.zip.sha256.txt" % version,
         "sig": "QingCaoEditor-v%s-windows.zip.sig" % version,
+        "source": "QingCaoEditor-v%s-source.zip" % version,
         "installer": "QingCaoEditor_Setup_v%s.exe" % version,
     }
 
@@ -73,6 +77,22 @@ def verify_remote(tag, token, repo, download_sha=False, verify_sig=False):
                     h.update(chunk)
             if h.hexdigest().lower() != expected_hash:
                 return (False, "SHA256 不一致")
+            missing_licenses = missing_in_zip(zp)
+            if missing_licenses:
+                return (False, "Windows ZIP 缺少许可文件: %s" % missing_licenses)
+            src_name = need["source"]
+            sp = os.path.join(td, src_name)
+            with _get(assets[src_name]["url"], token, accept="application/octet-stream") as r, open(
+                sp, "wb"
+            ) as f:
+                while True:
+                    chunk = r.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            source_missing = missing_in_zip(sp)
+            if source_missing:
+                return (False, "源码归档缺少许可文件: %s" % source_missing)
             if verify_sig:
                 sig_a = assets[need["sig"]]
                 with _get(sig_a["url"], token, accept="application/octet-stream") as r:

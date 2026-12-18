@@ -1,0 +1,20 @@
+{
+  "_comment": "i18n 真实覆盖率底线（只升不降）。由 tools/i18n_coverage.py --check 读取；min_template=整库模板覆盖率 %, min_ui=重点 UI 覆盖率 %。更新时只能上调（或紧跟实际实测）；调低需在 PR 说明原因。",
+  "_measured_at": "2026-12-18",
+  "en_US": {
+    "min_template": 14.0,
+    "min_ui": 41.3
+  },
+  "zh_TW": {
+    "min_template": 100.0,
+    "min_ui": 95.0
+  },
+  "ja_JP": {
+    "min_template": 12.3,
+    "min_ui": 34.9
+  },
+  "ko_KR": {
+    "min_template": 12.3,
+    "min_ui": 34.9
+  }
+}

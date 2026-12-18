@@ -138,6 +138,16 @@ DATA_DIRS = [
     "plugins",
 ]
 
+# GPLv3 合规（2026-12-18，方案 B）：这些文件必须随发行目录/单文件版/安装包一起分发。
+# 任何一项缺失或复制失败，post_build 都会直接失败，不允许产出不带许可文件的包。
+LICENSE_BUNDLE_FILES = [
+    "LICENSE",
+    "COPYING",
+    "COPYING.LESSER",
+    "LICENSE_DISTRIBUTION.txt",
+    "THIRD_PARTY_NOTICES.md",
+]
+
 # 需要排除的目录（不打包进 exe）
 EXCLUDE_DIRS = {
     "__pycache__",
@@ -914,6 +924,7 @@ def post_build(app_name: str = APP_NAME, onefile: bool = False):
             exe_path = os.path.join(DIST_DIR, app_name)
         if os.path.exists(exe_path):
             print_ok(f"可执行文件: {exe_path}")
+        _copy_license_bundle(DIST_DIR)
         return
 
     exe_dir = os.path.join(DIST_DIR, app_name)
@@ -937,8 +948,8 @@ def post_build(app_name: str = APP_NAME, onefile: bool = False):
 
     print_ok("运行时目录已创建")
 
-    # 复制 README
-    for fname in ["README.md", "LICENSE", "CHANGELOG.md", "VERSION", "portable.txt.example"]:
+    # 复制 README 与版本文件
+    for fname in ["README.md", "CHANGELOG.md", "VERSION", "portable.txt.example"]:
         src = os.path.join(ROOT, fname)
         if os.path.exists(src):
             try:
@@ -946,6 +957,9 @@ def post_build(app_name: str = APP_NAME, onefile: bool = False):
                 print_ok(f"已复制: {fname}")
             except Exception as e:
                 print_warn(f"复制 {fname} 失败: {e}")
+
+    # GPLv3 合规：许可证全文与第三方声明必须随包分发（缺失即构建失败）
+    _copy_license_bundle(exe_dir)
 
     # 创建启动脚本（便于调试）
     if platform.system() == "Windows":
@@ -960,6 +974,25 @@ def post_build(app_name: str = APP_NAME, onefile: bool = False):
             print_ok(f"调试脚本: {bat_path}")
         except Exception:
             pass
+
+
+def _copy_license_bundle(dest_dir: str):
+    """复制 GPL/LGPL/MIT 文本与第三方声明；任何一项缺失或失败都中止构建。"""
+    missing = []
+    for fname in LICENSE_BUNDLE_FILES:
+        src = os.path.join(ROOT, fname)
+        if not os.path.isfile(src):
+            missing.append(fname)
+            continue
+        try:
+            shutil.copy2(src, dest_dir)
+            print_ok(f"已复制: {fname}")
+        except Exception as e:
+            print_warn(f"复制 {fname} 失败: {e}")
+            missing.append(fname)
+    if missing:
+        print_error("GPLv3 合规文件缺失: " + ", ".join(missing))
+        raise SystemExit(1)
 
 
 # ============================================================

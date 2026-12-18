@@ -106,6 +106,19 @@ def main():
 
     print("[OK] 构建输出: " + dist)
 
+    # GPLv3 合规（2026-12-18）：安装包源目录必须带齐许可文件（build.py 负责复制）
+    try:
+        from tools.check_release_licenses import missing_in_directory
+
+        missing_licenses = missing_in_directory(dist)
+    except Exception as e:
+        print("[ERROR] 无法校验 GPLv3 许可文件: %s" % e)
+        return 1
+    if missing_licenses:
+        print("[ERROR] 构建输出缺少 GPLv3 许可文件: %s" % ", ".join(missing_licenses))
+        print("请重新运行 python build.py（或者检查 build.py 的 LICENSE_BUNDLE_FILES）")
+        return 1
+
     # 3. 检查图标
     icon = os.path.join(ROOT, 'resources', 'icons', 'qingcao.ico')
     if not os.path.exists(icon):

@@ -24,6 +24,10 @@ import urllib.request
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from check_release_licenses import missing_in_zip  # noqa: E402
+
+
 API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 
@@ -68,6 +72,11 @@ def installer_path(version: str):
 def asset_paths(version: str):
     zip_path = os.path.join(ROOT, "dist", "QingCaoEditor-v%s-windows.zip" % version)
     return zip_path, zip_path + ".sha256.txt"
+
+
+def source_archive_path(version: str):
+    """GPLv3 对应源码归档（2026-12-18，方案 B）。"""
+    return os.path.join(ROOT, "dist", "QingCaoEditor-v%s-source.zip" % version)
 
 
 def build_payload(tag: str, body: str, draft: bool = False) -> dict:
@@ -205,6 +214,7 @@ def needed_asset_names(version: str, signed: bool = False):
     names = [
         "QingCaoEditor-v%s-windows.zip" % version,
         "QingCaoEditor-v%s-windows.zip.sha256.txt" % version,
+        "QingCaoEditor-v%s-source.zip" % version,
     ]
     if signed:
         names.append("QingCaoEditor-v%s-windows.zip.sig" % version)
@@ -309,10 +319,22 @@ def main():
     zip_path, sha_path = asset_paths(version)
     ensure_package(zip_path)
     sig_path = sign_release_zip(zip_path)
+    source_zip = source_archive_path(version)
+    if not os.path.isfile(source_zip):
+        raise SystemExit(
+            "[release] 缺少对应源码归档: %s（先运行 tools/build_source_archive.py）" % source_zip
+        )
     installer = installer_path(version)
-    assets = [p for p in (zip_path, sha_path, sig_path) if p]
+    assets = [p for p in (zip_path, sha_path, sig_path, source_zip) if p]
     if os.path.isfile(installer):
         assets.append(installer)
+    license_problems = []
+    for lp in (zip_path, source_zip):
+        miss = missing_in_zip(lp)
+        if miss:
+            license_problems.append("%s: %s" % (os.path.basename(lp), miss))
+    if license_problems:
+        raise SystemExit("[release] 发布资产缺少许可文件: %s" % "；".join(license_problems))
     print("[release] version=%s tag=%s" % (version, tag))
     print("[release] notes=%s" % os.path.relpath(notes, ROOT))
     for p in assets:

@@ -11,9 +11,15 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def test_analyze_plugins_runs():
+def test_analyze_plugins_runs(tmp_path):
+    analysis_json = tmp_path / "plugin_analysis.json"
     out = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "tools", "analyze_plugins.py")],
+        [
+            sys.executable,
+            os.path.join(ROOT, "tools", "analyze_plugins.py"),
+            "--out",
+            str(analysis_json),
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -22,15 +28,21 @@ def test_analyze_plugins_runs():
         timeout=180,
     )
     assert out.returncode == 0, out.stderr
-    data = json.load(open(os.path.join(ROOT, "data", "plugin_analysis.json"), encoding="utf-8"))
+    data = json.loads(analysis_json.read_text(encoding="utf-8"))
     assert len(data) >= 10
     names = {r["name"] for r in data}
     assert "ai_assistant" in names and "spell_check" in names
 
 
-def test_bench_plugins_runs_with_warmup():
+def test_bench_plugins_runs_with_warmup(tmp_path):
+    bench_json = tmp_path / "plugin_bench.json"
     out = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "tools", "bench_plugins.py")],
+        [
+            sys.executable,
+            os.path.join(ROOT, "tools", "bench_plugins.py"),
+            "--json",
+            str(bench_json),
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -39,7 +51,7 @@ def test_bench_plugins_runs_with_warmup():
         timeout=300,
     )
     assert out.returncode == 0, out.stderr
-    data = json.load(open(os.path.join(ROOT, "data", "plugin_bench.json"), encoding="utf-8"))
+    data = json.loads(bench_json.read_text(encoding="utf-8"))
     assert data and all("import_ms" in r for r in data)
     assert all(r.get("warmup") for r in data)
 

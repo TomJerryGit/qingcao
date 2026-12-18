@@ -26,7 +26,10 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\QingCaoEditor
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
-LicenseFile=LICENSE
+; GPLv3 合规（2026-12-18，方案 B）：许可页显示发行版许可说明；完整 GPLv3 见 COPYING。
+; 安装目录 {app} 会包含 build.py 复制过去的 LICENSE / COPYING / COPYING.LESSER /
+; LICENSE_DISTRIBUTION.txt / THIRD_PARTY_NOTICES.md。
+LicenseFile=LICENSE_DISTRIBUTION.txt
 OutputDir=installer
 OutputBaseFilename=QingCaoEditor_Setup_v{#MyAppVersion}
 Compression=lzma

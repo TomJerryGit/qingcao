@@ -1,0 +1,41 @@
+青草编辑器（QingCao Editor）发行版许可说明
+================================================
+
+版本：见随附的 VERSION 文件
+最后更新：2026-12-18
+
+一、自有代码
+----------------
+青草编辑器自有源代码以 MIT License 发布，全文见同一目录下的 LICENSE。
+Copyright (c) 2024-2026 TomJerry
+
+二、第三方组件与整体分发
+----------------
+本发行版（安装包、便携 ZIP 与源码归档）包含 PyQt5、QScintilla 等第三方组件。
+其中 PyQt5 与 QScintilla 采用 GNU GPL v3（另有 Riverbank 商业许可）。
+因此，本发行版作为组合作品，按 GNU GPL v3 的条款分发。
+GNU GPL v3 全文见同一目录下的 COPYING。
+随附的 Qt 运行库（PyQt5-Qt5）采用 LGPL v3，全文见 COPYING.LESSER。
+各第三方组件的版权、许可证、版本与上游源码地址见 THIRD_PARTY_NOTICES.md。
+
+三、对应源码
+----------------
+每个 Release 均提供与本发行版二进制对应的完整源码归档
+QingCaoEditor-v<version>-source.zip，可从下列地址获取：
+  https://github.com/TomJerryGit/qingcao/releases
+
+源码归档包含该版本的全部项目源代码、构建脚本、依赖锁定文件
+（requirements-lock.txt）以及 LICENSE、COPYING、COPYING.LESSER、本说明和 THIRD_PARTY_NOTICES.md。
+适用于 GNU GPL v3 的第三方组件（PyQt5、QScintilla 等）源码可从
+THIRD_PARTY_NOTICES.md 列出的上游地址获取。
+
+四、您的权利与担保
+----------------
+在遵守 GNU GPL v3 的前提下，您可以运行、研究、修改和再分发本发行版。
+本软件按“原样”提供，不附带任何明示或默示的担保；详情见 COPYING 与 GPL v3 全文。
+本项目名称与原创版权归 TomJerry 所有；第三方组件版权归其各自权利人所有。
+
+联系方式：
+  开发者：TomJerry
+  邮箱：1265338136@qq.com
+  GitHub：https://github.com/TomJerryGit/qingcao

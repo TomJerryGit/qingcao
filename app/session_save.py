@@ -1,7 +1,12 @@
 # -*- coding: utf-8 -*-
 # ruff: noqa: F401, F403, F405
 """会话保存/备份职责（v2.24 拆出）。"""
+import logging
+
 from app.session_common import *  # noqa: F401,F403,F405
+
+
+logger = logging.getLogger("QingCao.Session")
 
 
 class SessionSaveMixin:
@@ -30,7 +35,7 @@ class SessionSaveMixin:
 
         except Exception as e:
             self.session_error.emit(str(e))
-            print(f"[Session] 保存失败: {e}")
+            logger.exception("保存失败: %s", e)
             return False
 
     def _collect_for_save(self, tab_widget,
@@ -116,7 +121,7 @@ class SessionSaveMixin:
             data['active_tab'] = tab_widget.currentIndex()
 
         except Exception as e:
-            print(f"[Session] 收集文件信息失败: {e}")
+            logger.exception("收集文件信息失败: %s", e)
 
         # 收集窗口几何
         if main_window and hasattr(main_window, 'geometry'):
@@ -275,7 +280,7 @@ class SessionSaveMixin:
                 raise
 
         except Exception as e:
-            print(f"[Session] 原子写入失败: {e}")
+            logger.exception("原子写入失败: %s", e)
             return False
 
     def _backup_existing(self, filepath: str):
@@ -290,7 +295,7 @@ class SessionSaveMixin:
             # 清理过多的备份
             self._cleanup_backups()
         except Exception as e:
-            print(f"[Session] 备份失败: {e}")
+            logger.exception("备份失败: %s", e)
 
     def _cleanup_backups(self):
         """清理超出数量限制的备份"""
@@ -384,7 +389,7 @@ class SessionSaveMixin:
                                 f"\n\n###QINGCAO_ORIGINAL_PATH:{original}###"
                             )
                 except Exception as e:
-                    print(f"[Session] 备份 {name} 失败: {e}")
+                    logger.exception("备份 %s 失败: %s", name, e)
                     continue
 
                 files.append({
@@ -417,7 +422,7 @@ class SessionSaveMixin:
                     os.fsync(f.fileno())
                 os.replace(tmp_path, meta_path)
 
-                print(f"[Session] 自动备份: {len(files)} 个文件")
+                logger.info("自动备份: %d 个文件", len(files))
                 self.autosave_saved.emit(len(files))
             else:
                 # 没有需要备份的内容：清掉可能残留的旧 meta，
@@ -432,7 +437,7 @@ class SessionSaveMixin:
             return len(files)
 
         except Exception as e:
-            print(f"[Session] 自动备份失败: {e}")
+            logger.exception("自动备份失败: %s", e)
             return 0
 
     def clear_autosave(self, auto_save_dir: Optional[str] = None):
@@ -448,9 +453,9 @@ class SessionSaveMixin:
         try:
             if os.path.exists(auto_save_dir):
                 shutil.rmtree(auto_save_dir, ignore_errors=True)
-                print(f"[Session] 已清理自动备份: {auto_save_dir}")
+                logger.info("已清理自动备份: %s", auto_save_dir)
         except Exception as e:
-            print(f"[Session] 清理自动备份失败: {e}")
+            logger.exception("清理自动备份失败: %s", e)
 
     @staticmethod
     def _sanitize_filename(name: str) -> str:
@@ -523,7 +528,7 @@ class SessionSaveMixin:
                         )
                     saved_count += 1
                 except Exception as e:
-                    print(f"[Session] 备份文件 {i} 失败: {e}")
+                    logger.exception("备份文件 %s 失败: %s", i, e)
 
             # 保存元数据
             meta = {
@@ -542,11 +547,11 @@ class SessionSaveMixin:
             with open(meta_path, 'w', encoding='utf-8') as f:
                 json.dump(meta, f, indent=2)
 
-            print(f"[Session] 崩溃备份: {saved_count} 个文件 -> {backup_dir}")
+            logger.info("崩溃备份: %d 个文件 -> %s", saved_count, backup_dir)
             return True
 
         except Exception as e:
-            print(f"[Session] 崩溃备份失败: {e}")
+            logger.exception("崩溃备份失败: %s", e)
             return False
 
     @staticmethod

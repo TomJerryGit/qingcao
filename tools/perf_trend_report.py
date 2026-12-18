@@ -33,8 +33,9 @@ def record(latest_path=LATEST):
     data = json.load(io.open(latest_path, encoding="utf-8"))
     results = data.get("results") or data
     item = {
-        "ts": datetime.datetime.now().isoformat(timespec="seconds"),
-        "commit": os.environ.get("GITHUB_SHA", ""),
+        "ts": data.get("timestamp") or datetime.datetime.now().isoformat(timespec="seconds"),
+        "commit": data.get("commit") or os.environ.get("GITHUB_SHA", ""),
+        "version": data.get("version", ""),
         "results": results,
     }
     path = history_path()

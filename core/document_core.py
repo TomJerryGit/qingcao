@@ -4,8 +4,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from core.document_common import *  # noqa: F401,F403,F405
 from core.document_draft import UNTITLED_SEQ, DocumentDraftMixin
+
+
+logger = logging.getLogger("QingCao.Document")
 
 
 class Document(DocumentDraftMixin, QObject):
@@ -127,7 +132,7 @@ class Document(DocumentDraftMixin, QObject):
                 try:
                     _old_provider.close()
                 except Exception as e:
-                    print(f"[Document] 关闭旧 provider 失败: {e}")
+                    logger.warning("关闭旧 provider 失败: %s", e, exc_info=True)
 
             # 更新元数据
             self.meta = DocumentMetadata()
@@ -157,10 +162,7 @@ class Document(DocumentDraftMixin, QObject):
 
         except Exception as e:
             self._state = DocumentState.ERROR
-            print(f"[Document] 打开失败: {e}")
-            import traceback
-
-            traceback.print_exc()
+            logger.exception("打开失败: %s", e)
             return False
 
     def open_from_text(
@@ -238,13 +240,13 @@ class Document(DocumentDraftMixin, QObject):
               在 filepath=None 时静默不写盘。
         """
         if not self.provider:
-            print("[Document] 保存失败: provider 为 None")
+            logger.error("保存失败: provider 为 None")
             return False
 
         # 确定目标路径
         target = filepath or self.meta.filepath
         if not target:
-            print("[Document] 保存失败: 无目标路径")
+            logger.error("保存失败: 无目标路径")
             return False
 
         target = os.path.abspath(target)
@@ -271,7 +273,7 @@ class Document(DocumentDraftMixin, QObject):
                         clear_dirty=getattr(self.provider, "clear_dirty", None),
                     )
             except Exception as _e:
-                print(f"[Document] mmap 增量保存尝试失败: {_e}")
+                logger.warning("mmap 增量保存尝试失败: %s", _e, exc_info=True)
                 _incremental = None
 
             # 关键修复：把 target 传给 provider
@@ -299,7 +301,7 @@ class Document(DocumentDraftMixin, QObject):
                     try:
                         self.filepath_changed.emit(target)
                     except Exception:
-                        pass
+                        logger.warning("filepath_changed 信号发送失败: %s", target, exc_info=True)
 
                 self.meta.modified = False
                 self.meta.last_saved_at = time.time()
@@ -307,8 +309,8 @@ class Document(DocumentDraftMixin, QObject):
 
                 try:
                     self.meta.mtime = os.path.getmtime(target)
-                except Exception:
-                    pass
+                except OSError as e:
+                    logger.debug("保存后刷新 mtime 失败: %s", e)
 
                 # 更新状态
                 self._state = DocumentState.READONLY if self.meta.readonly else DocumentState.CLEAN
@@ -320,7 +322,7 @@ class Document(DocumentDraftMixin, QObject):
                 try:
                     self.delete_draft()
                 except Exception:
-                    pass
+                    logger.warning("保存后删除草稿失败: %s", target, exc_info=True)
 
                 # 发射信号
                 self.modified_changed.emit(False)
@@ -329,15 +331,12 @@ class Document(DocumentDraftMixin, QObject):
                 return True
             else:
                 self._state = DocumentState.MODIFIED
-                print("[Document] provider.save 返回 False")
+                logger.error("provider.save 返回 False: %s", target)
                 return False
 
         except Exception as e:
             self._state = DocumentState.MODIFIED
-            print(f"[Document] 保存失败: {e}")
-            import traceback
-
-            traceback.print_exc()
+            logger.exception("保存失败: %s", e)
             return False
 
     def save_as(self, filepath: str) -> bool:
@@ -374,7 +373,7 @@ class Document(DocumentDraftMixin, QObject):
 
                 return True
         except Exception as e:
-            print(f"[Document] 重新加载失败: {e}")
+            logger.exception("重新加载失败: %s", e)
 
         return False
 
@@ -620,7 +619,7 @@ class Document(DocumentDraftMixin, QObject):
                 self.provider._eol = eol
                 self.provider._eol_explicit = True
         except Exception as e:
-            print(f"[Document] 同步行尾符到 provider 失败: {e}")
+            logger.exception("同步行尾符到 provider 失败: %s", e)
         self.mark_modified()
 
     def detect_eol(self) -> str:
@@ -663,7 +662,7 @@ class Document(DocumentDraftMixin, QObject):
 
             return text.count(target)
         except Exception as e:
-            print(f"[Document] 转换行尾符失败: {e}")
+            logger.exception("转换行尾符失败: %s", e)
             return 0
 
     # ========================================================
@@ -1013,7 +1012,7 @@ class Document(DocumentDraftMixin, QObject):
             self._file_watcher.addPath(filepath)
             self._file_watcher.fileChanged.connect(self._on_file_changed)
         except Exception as e:
-            print(f"[Document] 设置文件监听失败: {e}")
+            logger.exception("设置文件监听失败: %s", e)
 
     def _remove_file_watcher(self):
         """移除文件监听"""
@@ -1050,7 +1049,7 @@ class Document(DocumentDraftMixin, QObject):
                     self.external_change_detected.emit(path)
             # 若方法不存在，静默忽略（内存 provider 无外部文件）
         except Exception as e:
-            print(f"[Document] 检查外部变更失败: {e}")
+            logger.exception("检查外部变更失败: %s", e)
 
     # ========================================================
     # 草稿自动保存

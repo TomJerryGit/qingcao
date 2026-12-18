@@ -1,0 +1,961 @@
+{
+ "_comment": "宽泛异常/静默 pass 债务基线（只降不升）。由 tools/check_exception_debt.py 生成；数量只能下降或持平。修好一批后用 --write-baseline 收紧，禁止 --force 放松。",
+ "measured_at": "2026-12-18",
+ "scope": [
+  "app",
+  "core",
+  "ui",
+  "infrastructure",
+  "plugins"
+ ],
+ "total": {
+  "broad": 2456,
+  "silent": 976
+ },
+ "files": {
+  "app/actions.py": {
+   "broad": 9,
+   "silent": 1
+  },
+  "app/config_manager.py": {
+   "broad": 5,
+   "silent": 2
+  },
+  "app/event_bus.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "app/main_helpers.py": {
+   "broad": 49,
+   "silent": 26
+  },
+  "app/main_run.py": {
+   "broad": 45,
+   "silent": 20
+  },
+  "app/plugin_api.py": {
+   "broad": 22,
+   "silent": 18
+  },
+  "app/plugin_api_data.py": {
+   "broad": 17,
+   "silent": 3
+  },
+  "app/plugin_api_editor.py": {
+   "broad": 14,
+   "silent": 7
+  },
+  "app/plugin_api_events.py": {
+   "broad": 14,
+   "silent": 3
+  },
+  "app/plugin_api_ui.py": {
+   "broad": 33,
+   "silent": 13
+  },
+  "app/plugin_isolation.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "app/plugin_manager.py": {
+   "broad": 26,
+   "silent": 4
+  },
+  "app/plugins.py": {
+   "broad": 7,
+   "silent": 4
+  },
+  "app/preferences.py": {
+   "broad": 5,
+   "silent": 1
+  },
+  "app/session.py": {
+   "broad": 8,
+   "silent": 2
+  },
+  "app/session_common.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "app/session_restore.py": {
+   "broad": 37,
+   "silent": 17
+  },
+  "app/session_save.py": {
+   "broad": 27,
+   "silent": 16
+  },
+  "app/session_worker.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "app/tabs.py": {
+   "broad": 18,
+   "silent": 13
+  },
+  "app/tabs_detached.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "app/tabs_lifecycle.py": {
+   "broad": 32,
+   "silent": 18
+  },
+  "app/tabs_ui.py": {
+   "broad": 15,
+   "silent": 9
+  },
+  "app/tabs_watch.py": {
+   "broad": 24,
+   "silent": 14
+  },
+  "core/ai_autodebug.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/ai_client.py": {
+   "broad": 8,
+   "silent": 1
+  },
+  "core/ai_http.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/ai_runner.py": {
+   "broad": 5,
+   "silent": 2
+  },
+  "core/ai_service.py": {
+   "broad": 9,
+   "silent": 1
+  },
+  "core/backup_retention.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/code_metrics.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/code_templates.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/commands.py": {
+   "broad": 9,
+   "silent": 0
+  },
+  "core/content_provider_base.py": {
+   "broad": 2,
+   "silent": 2
+  },
+  "core/content_provider_common.py": {
+   "broad": 4,
+   "silent": 0
+  },
+  "core/content_provider_factory.py": {
+   "broad": 4,
+   "silent": 0
+  },
+  "core/content_provider_local.py": {
+   "broad": 28,
+   "silent": 15
+  },
+  "core/content_provider_memory.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/content_provider_stream.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/crash_log.py": {
+   "broad": 10,
+   "silent": 8
+  },
+  "core/crash_report.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/crash_reporter.py": {
+   "broad": 5,
+   "silent": 4
+  },
+  "core/crash_stats.py": {
+   "broad": 11,
+   "silent": 3
+  },
+  "core/debug_service.py": {
+   "broad": 4,
+   "silent": 2
+  },
+  "core/document_core.py": {
+   "broad": 23,
+   "silent": 9
+  },
+  "core/document_draft.py": {
+   "broad": 6,
+   "silent": 2
+  },
+  "core/document_model.py": {
+   "broad": 1,
+   "silent": 1
+  },
+  "core/editor.py": {
+   "broad": 27,
+   "silent": 16
+  },
+  "core/editor_bookmarks.py": {
+   "broad": 14,
+   "silent": 5
+  },
+  "core/editor_common.py": {
+   "broad": 3,
+   "silent": 0
+  },
+  "core/editor_cursor.py": {
+   "broad": 19,
+   "silent": 4
+  },
+  "core/editor_editops.py": {
+   "broad": 6,
+   "silent": 2
+  },
+  "core/editor_events.py": {
+   "broad": 17,
+   "silent": 5
+  },
+  "core/editor_loading.py": {
+   "broad": 8,
+   "silent": 3
+  },
+  "core/editor_lsp.py": {
+   "broad": 35,
+   "silent": 5
+  },
+  "core/editor_save.py": {
+   "broad": 10,
+   "silent": 5
+  },
+  "core/editor_search.py": {
+   "broad": 14,
+   "silent": 2
+  },
+  "core/editor_textops.py": {
+   "broad": 6,
+   "silent": 1
+  },
+  "core/events.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "core/exporter.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/feature_usage.py": {
+   "broad": 3,
+   "silent": 0
+  },
+  "core/file_merge.py": {
+   "broad": 3,
+   "silent": 2
+  },
+  "core/formatter.py": {
+   "broad": 3,
+   "silent": 0
+  },
+  "core/git_client.py": {
+   "broad": 6,
+   "silent": 2
+  },
+  "core/i18n.py": {
+   "broad": 1,
+   "silent": 1
+  },
+  "core/i18n_json.py": {
+   "broad": 4,
+   "silent": 1
+  },
+  "core/key_sequence_manager.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/keymap_profiles.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/large_file.py": {
+   "broad": 9,
+   "silent": 5
+  },
+  "core/lsp_client.py": {
+   "broad": 15,
+   "silent": 8
+  },
+  "core/lsp_client_utils.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/lsp_installer.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "core/macro.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/macro_common.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/macro_recorder.py": {
+   "broad": 22,
+   "silent": 13
+  },
+  "core/mmap_save.py": {
+   "broad": 12,
+   "silent": 5
+  },
+  "core/ollama_client.py": {
+   "broad": 5,
+   "silent": 3
+  },
+  "core/plugin_guard.py": {
+   "broad": 5,
+   "silent": 2
+  },
+  "core/plugin_host.py": {
+   "broad": 8,
+   "silent": 3
+  },
+  "core/plugin_i18n.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/plugin_sandbox_policy.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/plugin_signature.py": {
+   "broad": 8,
+   "silent": 0
+  },
+  "core/plugin_supervisor.py": {
+   "broad": 11,
+   "silent": 5
+  },
+  "core/plugin_usage.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/profiler.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/project.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/project_config.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/project_tasks.py": {
+   "broad": 7,
+   "silent": 2
+  },
+  "core/python_exec.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/remote_ui_client.py": {
+   "broad": 3,
+   "silent": 1
+  },
+  "core/safe_links.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/sandbox_rpc.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/search.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "core/search_common.py": {
+   "broad": 1,
+   "silent": 1
+  },
+  "core/search_engine.py": {
+   "broad": 20,
+   "silent": 4
+  },
+  "core/search_replace.py": {
+   "broad": 4,
+   "silent": 0
+  },
+  "core/secure_storage.py": {
+   "broad": 9,
+   "silent": 0
+  },
+  "core/snapshot.py": {
+   "broad": 10,
+   "silent": 6
+  },
+  "core/snippet_market.py": {
+   "broad": 9,
+   "silent": 3
+  },
+  "core/snippets.py": {
+   "broad": 3,
+   "silent": 0
+  },
+  "core/telemetry.py": {
+   "broad": 3,
+   "silent": 2
+  },
+  "core/theme_pack.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "core/undo.py": {
+   "broad": 19,
+   "silent": 11
+  },
+  "core/updater.py": {
+   "broad": 7,
+   "silent": 3
+  },
+  "core/usage_stats.py": {
+   "broad": 13,
+   "silent": 9
+  },
+  "core/vim_mode.py": {
+   "broad": 10,
+   "silent": 6
+  },
+  "core/workspace.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "infrastructure/file_access.py": {
+   "broad": 3,
+   "silent": 0
+  },
+  "infrastructure/icon_manager.py": {
+   "broad": 10,
+   "silent": 0
+  },
+  "infrastructure/icon_manager_common.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "infrastructure/icon_manager_providers.py": {
+   "broad": 9,
+   "silent": 1
+  },
+  "infrastructure/instance_broadcast.py": {
+   "broad": 30,
+   "silent": 24
+  },
+  "infrastructure/plugin_loader.py": {
+   "broad": 24,
+   "silent": 6
+  },
+  "infrastructure/plugin_loader_common.py": {
+   "broad": 5,
+   "silent": 2
+  },
+  "infrastructure/plugin_sandbox_manager.py": {
+   "broad": 9,
+   "silent": 4
+  },
+  "infrastructure/plugin_sandbox_rpc.py": {
+   "broad": 8,
+   "silent": 3
+  },
+  "infrastructure/plugin_sandbox_worker.py": {
+   "broad": 6,
+   "silent": 1
+  },
+  "infrastructure/plugin_updater.py": {
+   "broad": 33,
+   "silent": 10
+  },
+  "infrastructure/plugin_updater_common.py": {
+   "broad": 1,
+   "silent": 1
+  },
+  "infrastructure/sound_assets.py": {
+   "broad": 13,
+   "silent": 8
+  },
+  "infrastructure/sound_manager.py": {
+   "broad": 12,
+   "silent": 5
+  },
+  "infrastructure/sound_manager_common.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "infrastructure/theme_contrast.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "infrastructure/theme_loader.py": {
+   "broad": 31,
+   "silent": 17
+  },
+  "infrastructure/theme_model.py": {
+   "broad": 16,
+   "silent": 11
+  },
+  "plugins/ai_assistant/__init__.py": {
+   "broad": 49,
+   "silent": 20
+  },
+  "plugins/ai_assistant/ai_attach_mixin.py": {
+   "broad": 15,
+   "silent": 6
+  },
+  "plugins/ai_assistant/ai_common.py": {
+   "broad": 3,
+   "silent": 1
+  },
+  "plugins/ai_assistant/ai_config_dialog.py": {
+   "broad": 17,
+   "silent": 6
+  },
+  "plugins/ai_assistant/ai_context.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "plugins/ai_assistant/ai_detect.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "plugins/ai_assistant/ai_inline_mixin.py": {
+   "broad": 6,
+   "silent": 2
+  },
+  "plugins/ai_assistant/ai_ollama_mixin.py": {
+   "broad": 17,
+   "silent": 6
+  },
+  "plugins/ai_assistant/ai_panel.py": {
+   "broad": 5,
+   "silent": 2
+  },
+  "plugins/ai_assistant/ai_result_dialog.py": {
+   "broad": 21,
+   "silent": 8
+  },
+  "plugins/ai_assistant/ai_worker.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "plugins/ai_assistant/validation.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "plugins/git_deep/__init__.py": {
+   "broad": 13,
+   "silent": 2
+  },
+  "plugins/json_formatter/__init__.py": {
+   "broad": 6,
+   "silent": 1
+  },
+  "plugins/line_sort/__init__.py": {
+   "broad": 4,
+   "silent": 0
+  },
+  "plugins/logtail/__init__.py": {
+   "broad": 9,
+   "silent": 3
+  },
+  "plugins/markdown_preview/__init__.py": {
+   "broad": 9,
+   "silent": 3
+  },
+  "plugins/python_debugger/__init__.py": {
+   "broad": 31,
+   "silent": 16
+  },
+  "plugins/python_debugger/debug_guards_mixin.py": {
+   "broad": 5,
+   "silent": 2
+  },
+  "plugins/python_debugger/driver.py": {
+   "broad": 16,
+   "silent": 2
+  },
+  "plugins/python_debugger/panel.py": {
+   "broad": 8,
+   "silent": 5
+  },
+  "plugins/python_debugger/session.py": {
+   "broad": 17,
+   "silent": 7
+  },
+  "plugins/spell_check/__init__.py": {
+   "broad": 14,
+   "silent": 7
+  },
+  "plugins/todo_panel/__init__.py": {
+   "broad": 9,
+   "silent": 5
+  },
+  "plugins/wordcount/__init__.py": {
+   "broad": 11,
+   "silent": 6
+  },
+  "ui/accessibility.py": {
+   "broad": 8,
+   "silent": 0
+  },
+  "ui/actionable_error.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "ui/ai_inline_completer.py": {
+   "broad": 9,
+   "silent": 5
+  },
+  "ui/column_editor_dialog.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "ui/column_editor_dialog_common.py": {
+   "broad": 34,
+   "silent": 10
+  },
+  "ui/command_palette.py": {
+   "broad": 10,
+   "silent": 4
+  },
+  "ui/console_widgets.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "ui/debug_host_panel.py": {
+   "broad": 2,
+   "silent": 2
+  },
+  "ui/default_shortcuts.py": {
+   "broad": 3,
+   "silent": 2
+  },
+  "ui/detached_window.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "ui/directory_tree.py": {
+   "broad": 13,
+   "silent": 4
+  },
+  "ui/directory_tree_ops.py": {
+   "broad": 9,
+   "silent": 2
+  },
+  "ui/dock_title.py": {
+   "broad": 3,
+   "silent": 3
+  },
+  "ui/editor_view.py": {
+   "broad": 16,
+   "silent": 6
+  },
+  "ui/editor_view_common.py": {
+   "broad": 4,
+   "silent": 0
+  },
+  "ui/editor_view_completion.py": {
+   "broad": 11,
+   "silent": 3
+  },
+  "ui/editor_view_input.py": {
+   "broad": 9,
+   "silent": 4
+  },
+  "ui/editor_view_lexer.py": {
+   "broad": 9,
+   "silent": 3
+  },
+  "ui/editor_view_paint.py": {
+   "broad": 11,
+   "silent": 5
+  },
+  "ui/feedback_dialog.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "ui/file_merge_3way.py": {
+   "broad": 3,
+   "silent": 1
+  },
+  "ui/file_merge_base.py": {
+   "broad": 3,
+   "silent": 1
+  },
+  "ui/file_merge_dialog_common.py": {
+   "broad": 6,
+   "silent": 0
+  },
+  "ui/file_merge_diff.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "ui/first_run_wizard.py": {
+   "broad": 3,
+   "silent": 3
+  },
+  "ui/generic_lexer.py": {
+   "broad": 3,
+   "silent": 1
+  },
+  "ui/global_search_panel.py": {
+   "broad": 11,
+   "silent": 6
+  },
+  "ui/global_search_tree.py": {
+   "broad": 4,
+   "silent": 1
+  },
+  "ui/help_browser.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "ui/i18n_widgets.py": {
+   "broad": 4,
+   "silent": 4
+  },
+  "ui/isolated_plugins.py": {
+   "broad": 22,
+   "silent": 11
+  },
+  "ui/keymap_dialogs.py": {
+   "broad": 1,
+   "silent": 1
+  },
+  "ui/keymap_editor.py": {
+   "broad": 11,
+   "silent": 4
+  },
+  "ui/keymap_editor_common.py": {
+   "broad": 4,
+   "silent": 0
+  },
+  "ui/lsp_panel.py": {
+   "broad": 4,
+   "silent": 1
+  },
+  "ui/main_window.py": {
+   "broad": 9,
+   "silent": 2
+  },
+  "ui/main_window_common.py": {
+   "broad": 7,
+   "silent": 2
+  },
+  "ui/minimap.py": {
+   "broad": 17,
+   "silent": 14
+  },
+  "ui/mixins/capability_commands_mixin.py": {
+   "broad": 19,
+   "silent": 3
+  },
+  "ui/mixins/capability_keyseq_mixin.py": {
+   "broad": 11,
+   "silent": 5
+  },
+  "ui/mixins/capability_panels_mixin.py": {
+   "broad": 39,
+   "silent": 19
+  },
+  "ui/mixins/capability_plugins_mixin.py": {
+   "broad": 10,
+   "silent": 2
+  },
+  "ui/mixins/capability_wiring_mixin.py": {
+   "broad": 3,
+   "silent": 1
+  },
+  "ui/mixins/edit_ops_mixin.py": {
+   "broad": 35,
+   "silent": 14
+  },
+  "ui/mixins/file_ops_mixin.py": {
+   "broad": 23,
+   "silent": 4
+  },
+  "ui/mixins/menu_builder_mixin.py": {
+   "broad": 29,
+   "silent": 15
+  },
+  "ui/mixins/panel_registry_mixin.py": {
+   "broad": 26,
+   "silent": 9
+  },
+  "ui/mixins/plugins_ui_mixin.py": {
+   "broad": 17,
+   "silent": 4
+  },
+  "ui/mixins/project_mixin.py": {
+   "broad": 23,
+   "silent": 5
+  },
+  "ui/mixins/sandbox_ui_mixin.py": {
+   "broad": 44,
+   "silent": 16
+  },
+  "ui/mixins/status_bar_mixin.py": {
+   "broad": 15,
+   "silent": 6
+  },
+  "ui/mixins/window_actions_mixin.py": {
+   "broad": 39,
+   "silent": 14
+  },
+  "ui/mixins/window_lsp_mixin.py": {
+   "broad": 24,
+   "silent": 13
+  },
+  "ui/mixins/window_remote_mixin.py": {
+   "broad": 41,
+   "silent": 23
+  },
+  "ui/mixins/window_session_mixin.py": {
+   "broad": 47,
+   "silent": 24
+  },
+  "ui/mixins/window_theme_mixin.py": {
+   "broad": 35,
+   "silent": 12
+  },
+  "ui/onboarding.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "ui/outline_panel.py": {
+   "broad": 13,
+   "silent": 6
+  },
+  "ui/outline_symbols.py": {
+   "broad": 1,
+   "silent": 0
+  },
+  "ui/perf_monitor.py": {
+   "broad": 10,
+   "silent": 8
+  },
+  "ui/plugin_client.py": {
+   "broad": 32,
+   "silent": 9
+  },
+  "ui/plugin_detail.py": {
+   "broad": 8,
+   "silent": 5
+  },
+  "ui/plugin_input_validation.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "ui/plugin_installer.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "ui/plugin_rating.py": {
+   "broad": 3,
+   "silent": 2
+  },
+  "ui/plugin_security.py": {
+   "broad": 2,
+   "silent": 2
+  },
+  "ui/plugin_store.py": {
+   "broad": 18,
+   "silent": 2
+  },
+  "ui/plugin_store_card.py": {
+   "broad": 8,
+   "silent": 5
+  },
+  "ui/plugins_panel.py": {
+   "broad": 14,
+   "silent": 4
+  },
+  "ui/preferences_panel.py": {
+   "broad": 14,
+   "silent": 3
+  },
+  "ui/problems_panel.py": {
+   "broad": 8,
+   "silent": 5
+  },
+  "ui/pty_session.py": {
+   "broad": 5,
+   "silent": 1
+  },
+  "ui/python_console.py": {
+   "broad": 12,
+   "silent": 1
+  },
+  "ui/run_console_panel.py": {
+   "broad": 2,
+   "silent": 2
+  },
+  "ui/search_bar.py": {
+   "broad": 13,
+   "silent": 6
+  },
+  "ui/shortcuts_dialog.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "ui/snapshot_manager_dialog.py": {
+   "broad": 5,
+   "silent": 0
+  },
+  "ui/task_panel.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "ui/terminal_panel.py": {
+   "broad": 16,
+   "silent": 12
+  },
+  "ui/theme_editor.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "ui/theme_market.py": {
+   "broad": 8,
+   "silent": 1
+  },
+  "ui/undo_history_panel.py": {
+   "broad": 2,
+   "silent": 0
+  },
+  "ui/welcome_recent.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "ui/welcome_stats.py": {
+   "broad": 2,
+   "silent": 1
+  },
+  "ui/welcome_widget.py": {
+   "broad": 8,
+   "silent": 4
+  },
+  "ui/welcome_widget_common.py": {
+   "broad": 2,
+   "silent": 2
+  }
+ }
+}

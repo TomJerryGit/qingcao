@@ -44,6 +44,7 @@ jobs:
           # 版本校验误判，旧 ZIP/安装包会被 ensure_package 复用。这里统一清掉。
           Remove-Item "$dir\installer_version.iss" -Force -ErrorAction SilentlyContinue
           Remove-Item "$dir\dist\QingCaoEditor-v*-windows.zip*" -Force -ErrorAction SilentlyContinue
+          Remove-Item "$dir\dist\QingCaoEditor-v*-source.zip*" -Force -ErrorAction SilentlyContinue
           Remove-Item "$dir\installer\QingCaoEditor_Setup_v*.exe" -Force -ErrorAction SilentlyContinue
           "CHECKOUT_OK" | Out-File $log -Append -Encoding utf8
 
@@ -104,6 +105,12 @@ jobs:
           "BUILD_OK ver=$ver fv=$fv" | Out-File $log -Append -Encoding utf8
           if ($fv -ne $ver) { throw "version mismatch" }
 
+      - name: Verify distribution license files (GPLv3)
+        shell: powershell
+        run: |
+          python tools/check_release_licenses.py --dist-only
+          if ($LASTEXITCODE -ne 0) { throw "license files missing in dist" }
+
       - name: Authenticode Sign (optional)
         # 配置 secrets.WINDOWS_SIGN_CERT_BASE64 / WINDOWS_SIGN_CERT_PASSWORD 后自动启用
         if: ${{ env.SIGNING_CERT_BASE64 != '' }}
@@ -147,6 +154,19 @@ jobs:
           Set-Content -Path "$zip.sha256.txt" -Value "$hash  $(Split-Path $zip -Leaf)" -Encoding ascii
           "ZIP=$zip`nSHA256=$hash" | Out-File $log -Append -Encoding utf8
           "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding ascii -Append
+
+      - name: Build source archive (GPLv3 Corresponding Source)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          python tools/build_source_archive.py
+          if ($LASTEXITCODE -ne 0) { throw "source archive failed" }
+
+      - name: Verify release license files (GPLv3)
+        shell: powershell
+        run: |
+          python tools/check_release_licenses.py
+          if ($LASTEXITCODE -ne 0) { throw "release license gate failed" }
 
       # 审计附录 S：runner 是自托管 Windows，工作流本身不安装 Inno Setup。
       # 原先"Build installer"带 continue-on-error，缺 ISCC 时会**先发布一个

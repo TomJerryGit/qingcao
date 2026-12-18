@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """插件全面分析：功能/性能/UI/沙箱就绪度"""
 
+import argparse
 import ast
 import io
 import json
@@ -123,7 +124,10 @@ def analyze_plugin(path):
     return info
 
 
-def main():
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=os.path.join(ROOT, "data", "plugin_analysis.json"))
+    args = ap.parse_args(argv)
     base = os.path.join(ROOT, "plugins")
     rows = []
     for name in sorted(os.listdir(base)):
@@ -133,8 +137,8 @@ def main():
         if not os.path.exists(os.path.join(path, "plugin.json")):
             continue
         rows.append(analyze_plugin(path))
-    out_json = os.path.join(ROOT, "data", "plugin_analysis.json")
-    os.makedirs(os.path.dirname(out_json), exist_ok=True)
+    out_json = args.out
+    os.makedirs(os.path.dirname(out_json) or ".", exist_ok=True)
     io.open(out_json, "w", encoding="utf-8", newline="\n").write(
         json.dumps(rows, ensure_ascii=False, indent=2)
     )

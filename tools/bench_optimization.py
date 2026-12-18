@@ -43,6 +43,35 @@ except Exception:
 from PyQt5.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 
+def _collect_meta(factor):
+    """性能数据的版本/提交等元数据（2026-12-18：与版本一起留档）。"""
+    import datetime
+    import platform
+    import subprocess
+
+    try:
+        from version import __version__ as version
+    except Exception:
+        version = ""
+    commit = os.environ.get("GITHUB_SHA", "")
+    if not commit:
+        try:
+            commit = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.DEVNULL
+            ).strip()
+        except Exception:
+            commit = ""
+    return {
+        "schema": 2,
+        "version": version,
+        "commit": commit,
+        "timestamp": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "factor": factor,
+    }
+
+
 app = QApplication.instance() or QApplication([])
 # offscreen 下真实模态框会段错误；插件激活会问权限
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
@@ -424,9 +453,10 @@ def main():
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
-            json.dump(
-                {"results": RESULTS, "thresholds": THRESHOLDS}, f, ensure_ascii=False, indent=2
-            )
+            payload = _collect_meta(args.factor)
+            payload["results"] = RESULTS
+            payload["thresholds"] = THRESHOLDS
+            json.dump(payload, f, ensure_ascii=False, indent=2)
         print("\n  结果已写入: %s" % args.json)
 
     if problems:

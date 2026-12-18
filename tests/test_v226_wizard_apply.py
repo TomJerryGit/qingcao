@@ -35,7 +35,8 @@ class _Win:
         self.tabs = _Tabs()
 
 
-def test_apply_selections_opens_sample(qapp):
+def test_apply_selections_opens_sample(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("QINGCAO_SAMPLES_DIR", str(tmp_path))
     from ui.first_run_wizard import apply_wizard_selections
 
     win = _Win()

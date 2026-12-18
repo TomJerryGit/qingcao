@@ -10,9 +10,15 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def test_bench_realistic_and_ai_fast():
+def test_bench_realistic_and_ai_fast(tmp_path):
+    bench_json = tmp_path / "plugin_bench.json"
     out = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "tools", "bench_plugins.py")],
+        [
+            sys.executable,
+            os.path.join(ROOT, "tools", "bench_plugins.py"),
+            "--json",
+            str(bench_json),
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -21,7 +27,7 @@ def test_bench_realistic_and_ai_fast():
         timeout=300,
     )
     assert out.returncode == 0, out.stderr
-    data = json.load(open(os.path.join(ROOT, "data", "plugin_bench.json"), encoding="utf-8"))
+    data = json.loads(bench_json.read_text(encoding="utf-8"))
     ai = next(r for r in data if r["plugin"] == "ai_assistant")
     assert ai["import_ms"] < 150, ai
     assert all(r.get("warmup") for r in data)

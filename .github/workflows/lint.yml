@@ -35,6 +35,10 @@ jobs:
       - name: Run ruff
         run: ruff check . --output-format=github
 
+      - name: Exception / silent-pass debt gate (only down)
+        # 2026-12-18：宽泛异常与仅 pass 的静默处理只能下降；新文件出现债务直接失败。
+        run: python tools/check_exception_debt.py --check
+
       - name: Ruff format check (tools & tests only)
         # 用 --diff 而不是 --check：失败时日志里直接给出需要改的差异。
         # 注意 ruff 0.16.7 在渲染部分中文文件的差异时会 panic
@@ -93,7 +97,7 @@ jobs:
             libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
             libxkbcommon0 xvfb
           pip install -r requirements.txt
-          pip install pytest pytest-qt
+          pip install pytest pytest-qt pytest-cov
 
       - name: Run tests
         env:
@@ -103,7 +107,23 @@ jobs:
           # 已知跨平台差异用例（每行一个 nodeid，注释行会被忽略）
           DESELECTS="$(sed '/^[[:space:]]*#/d;/^[[:space:]]*$/d' tests/linux_known_failures.txt | sed 's|^|--deselect=|' | tr '\n' ' ')"
           echo "deselect: ${DESELECTS:-<none>}"
-          xvfb-run -a python -m pytest tests -q --junitxml=linux-tests.xml $DESELECTS
+          # 2026-12-18：覆盖率门禁。Windows 全量实测 48.5%，这里取 45% 作为 PR 底线；
+          # 低于底线说明大块功能失去了测试，先补测试再提交。
+          xvfb-run -a python -m pytest tests -q --junitxml=linux-tests.xml $DESELECTS \
+            --cov=app --cov=core --cov=ui --cov=infrastructure \
+            --cov-report=term --cov-report=xml:coverage.xml --cov-fail-under=45
+
+      - name: i18n real-coverage ratchet
+        # 2026-12-18：整库模板覆盖率 / 重点 UI 覆盖率只升不降（tools/i18n_baseline.json）。
+        # 这是 PR 上真实生效的底线：新增中文字符串而不补翻译会让这里变红。
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTEST_QT_API: pyqt5
+        run: |
+          xvfb-run -a python tools/i18n_coverage.py --check --min-corpus 100
+          xvfb-run -a python tools/i18n_coverage.py --check --min-corpus 100 --lang zh_TW
+          xvfb-run -a python tools/i18n_coverage.py --check --min-corpus 100 --lang ja_JP
+          xvfb-run -a python tools/i18n_coverage.py --check --min-corpus 100 --lang ko_KR
 
       - name: Annotate test failures
         # 原因：失败用例以 GitHub 注解输出，便于无仓库管理权限时也能定位

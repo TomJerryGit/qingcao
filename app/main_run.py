@@ -1,30 +1,30 @@
 # -*- coding: utf-8 -*-
 # ruff: noqa: F401, F403, F405
-"""主启动流程（v2.24 从 main.py 拆出）。"""
+"""主启动流程（v2.24 从 main.py 拆出；2026-12-18 拆分 main 的启动阶段）。"""
 
 from app.main_common import *  # noqa: F401,F403
 from app.main_helpers import *  # noqa: F401,F403
 from version import __version__  # noqa: F401
 
 
-def main():
-    """应用入口"""
-    # --------------------------------------------------------
-    # 1. 解析命令行参数
-    # --------------------------------------------------------
-    args = parse_arguments(sys.argv)
+def _parse_cli(argv):
+    """解析命令行参数；返回 (args, exit_code)，exit_code 非 None 时 main 直接返回。"""
+    args = parse_arguments(argv)
     if args.get("new_window"):
         # 多实例：新窗口使用独立会话文件与设置目录
         os.environ["QINGCAO_NEW_WINDOW"] = "1"
 
     if args["help"]:
         print_help()
-        return 0
-
+        return None, 0
     if args["version"]:
         print_version()
-        return 0
+        return None, 0
+    return args, None
 
+
+def _bootstrap_runtime():
+    """执行目录/日志/崩溃钩子/草稿清理/国际化初始化，返回 logger。"""
     # --------------------------------------------------------
     # 2. 确保目录存在
     # --------------------------------------------------------
@@ -61,7 +61,11 @@ def main():
     # 5. 国际化
     # --------------------------------------------------------
     setup_locale()
+    return logger
 
+
+def _create_application(args, logger):
+    """创建 QApplication（DPI、单实例、主题、图标等），返回 (app, exit_code)。"""
     # --------------------------------------------------------
     # 6. 创建 QApplication
     # --------------------------------------------------------
@@ -88,7 +92,7 @@ def main():
             from infrastructure.instance_broadcast import try_focus_existing
 
             if try_focus_existing():
-                return 0
+                return app, 0
         except Exception:
             pass
     try:
@@ -124,10 +128,13 @@ def main():
     # 8. 加载主题
     # --------------------------------------------------------
     load_theme(app)
+    return app, None
 
-    # --------------------------------------------------------
-    # 9. 启动画面
-    # --------------------------------------------------------
+
+def _create_splash(app, args, logger):
+    """按设置创建启动画面，返回 (splash, splash_started)。"""
+    from PyQt5.QtCore import Qt
+
     splash = None
     splash_started = 0.0
     # P7 接线：splash_screen 之前只在首选项面板里读写，main.py 无条件
@@ -144,20 +151,30 @@ def main():
         except Exception as e:
             print(f"[启动画面] 创建失败: {e}")
             splash = None
+    return splash, splash_started
+
+
+def _check_crash_recovery(app, splash, logger):
+    """检查旧版崩溃恢复目录；返回目录或 None。"""
+    from PyQt5.QtCore import Qt
 
     # --------------------------------------------------------
     # 10. 崩溃恢复检测（旧版 backup/autosave_*）
     # --------------------------------------------------------
-    recovery_dir = None
     if splash:
         splash.showMessage("检查上次退出状态...", Qt.AlignBottom | Qt.AlignHCenter, Qt.white)
         app.processEvents()
 
     try:
-        recovery_dir = check_crash_recovery()
+        return check_crash_recovery()
     except Exception as e:
         logger.error(f"崩溃恢复检测失败: {e}")
-        recovery_dir = None
+        return None
+
+
+def _create_main_window(logger):
+    """导入并创建 MainWindow；失败时展示可操作的错误对话框并返回 None。"""
+    from PyQt5.QtWidgets import QMessageBox
 
     # --------------------------------------------------------
     # 11. 导入主窗口
@@ -187,7 +204,7 @@ def main():
             )
         except Exception:
             QMessageBox.critical(None, "启动失败", f"无法加载主窗口模块：\n{e}")
-        return 1
+        return None
 
     # --------------------------------------------------------
     # 12. 创建主窗口
@@ -210,7 +227,14 @@ def main():
             )
         except Exception:
             QMessageBox.critical(None, "启动失败", f"创建主窗口时发生错误：\n{e}\n\n{tb}")
-        return 1
+        return None
+    return window
+
+
+def _prepare_window(window, args, splash, app, logger, recovery_dir):
+    """打开文件前对窗口做主题/无障碍/参数文件/项目/向导/快捷键等准备。"""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QWizard
 
     # --------------------------------------------------------
     # 13. 处理启动参数中的文件
@@ -336,6 +360,9 @@ def main():
     except Exception as e:
         logger.error(f"首次启动向导失败: {e}")
 
+
+def _show_main_window(window, app, logger):
+    """应用默认快捷键、显示主窗口、欢迎引导与启动诊断。"""
     # --------------------------------------------------------
     # 17. 显示主窗口
     # --------------------------------------------------------
@@ -362,11 +389,7 @@ def main():
     except Exception:
         pass
 
-    # 诊断钩子（仅在 QINGCAO_STARTUP_DIAG=1 时写文件；不影响正常运行）
-    #
-    # 用途：排查"打包版状态栏/面板样式与源码版不一致"这类**只在打包产物中
-    # 出现**的问题时，需要从被冻结的进程里拿到真实 UI 状态。
-    # 用环境变量门控，避免日常运行产生多余文件。
+    # 诊断钩子：仅 QINGCAO_STARTUP_DIAG=1 时把 UI 状态写 startup_diag.txt。
     if os.environ.get("QINGCAO_STARTUP_DIAG") == "1":
         try:
             from PyQt5.QtWidgets import QDockWidget as _QDW
@@ -410,14 +433,12 @@ def main():
         except Exception:
             pass
 
-    # --------------------------------------------------------
-    # 18. 关闭启动画面
-    # --------------------------------------------------------
-    # P7 接线：splash_duration（毫秒）之前零读取。
-    # QSplashScreen 本身没有"显示时长"参数（构造函数只接受 QPixmap），
-    # 因此这里实现为**最小可见时长**：主窗口已经就绪，但启动画面显示
-    # 时间不足 splash_duration 时，用单次定时器延迟关闭，保证用户确实
-    # 能看到它；否则立即关闭（不拖慢启动）。
+
+def _close_splash(splash, splash_started, window):
+    """按 splash_duration 保障启动画面最小可见时长后关闭。"""
+    from PyQt5.QtCore import QTimer
+
+    # 按 splash_duration 保证启动画面最小可见时长后再关闭（未配置时立即关闭）。
     if splash:
         try:
             duration_ms = int(_pref("splash_duration", 800) or 0)
@@ -433,267 +454,240 @@ def main():
             except Exception:
                 pass
 
-    # --------------------------------------------------------
-    # 19. 延迟初始化（会话恢复、更新检查、遥测等）
-    # --------------------------------------------------------
-    def deferred_init():
-        """延迟初始化非关键组件"""
-        logger.info("deferred_init 开始")
+
+def _deferred_init(window, logger):
+    """延迟初始化非关键组件"""
+    from PyQt5.QtCore import QTimer
+    logger.info("deferred_init 开始")
+    try:
+        # ---- 会话恢复 ----
+        if hasattr(window, "restore_session"):
+            logger.debug("调用 restore_session...")
+            try:
+                window.restore_session()
+                logger.debug("restore_session 完成")
+            except Exception as e:
+                logger.error(f"会话恢复失败: {e}")
+
+        # ---- 自动备份恢复（与写入端共用 AUTOSAVE_DIR）----
         try:
-            # ---- 会话恢复 ----
-            if hasattr(window, "restore_session"):
-                logger.debug("调用 restore_session...")
-                try:
-                    window.restore_session()
-                    logger.debug("restore_session 完成")
-                except Exception as e:
-                    logger.error(f"会话恢复失败: {e}")
+            from app.session import AUTOSAVE_DIR as _autosave_dir
 
-            # ---- 自动备份恢复（backup/autosave 目录） ----
-            # B2 修复：同 B2-1，改用 SessionManager.check_and_recover_crash
-            #
-            # P1 修复：目录必须与**写入端**（SessionManager.AUTOSAVE_DIR）
-            # 同一个来源。原实现用 `os.path.join(BACKUP_DIR, "autosave")`，
-            # 与写入端可能不是同一路径，会出现"备份写了、恢复找不到"。
-            try:
-                from app.session import AUTOSAVE_DIR as _autosave_dir
-
-                auto_backup = _autosave_dir
-            except Exception:
-                auto_backup = os.path.join(BACKUP_DIR, "autosave")
-            try:
-                meta_path = os.path.join(auto_backup, "meta.json")
-                if os.path.isfile(meta_path):
-                    sess = getattr(window, "session", None)
-                    if sess is not None and hasattr(sess, "check_and_recover_crash"):
-                        count = sess.check_and_recover_crash(
-                            parent=window, auto_save_dir=auto_backup
-                        )
-                        if count > 0:
-                            logger.info(f"已从自动备份恢复 {count} 个未保存文件")
-            except Exception as e:
-                logger.error(f"自动备份恢复失败: {e}")
-
-            # ---- 草稿恢复（P0-2 修复）----
-            #
-            # 缺陷背景（真实缺陷，已核实）:
-            #   生产者 `core/document.py::_save_draft` 每 60 秒把"未保存
-            #   正文"写进 backup/drafts/*.draft（进程被杀也不会丢），
-            #   但读取端 `SessionManager.check_and_recover_drafts()`
-            #   **全仓零调用点** —— 只写不读，等价于没有备份。
-            #   这里补上调用（parent=window 以弹出可见的确认框），
-            #   并对"未命名 / 原文件已删除"的情况给出明确提示。
-            try:
-                sess = getattr(window, "session", None)
-                if sess is not None and hasattr(sess, "check_and_recover_drafts"):
-                    drafts = []
-                    try:
-                        drafts = sess.find_recoverable_drafts()
-                    except Exception as e:
-                        logger.error(f"读取草稿失败: {e}")
-                        drafts = []
-
-                    if drafts:
-                        logger.info(f"检测到 {len(drafts)} 项未保存草稿")
-                        restored = sess.check_and_recover_drafts(parent=window, drafts=drafts)
-                        if restored > 0:
-                            # 补渲染：session 侧只把正文放进 provider，
-                            # 不会显示出来（见 _render_recovered_drafts）
-                            rendered = _render_recovered_drafts(window)
-                            logger.info(f"已恢复 {restored} 项未保存草稿（补渲染 {rendered} 项）")
-                            _notify_draft_recovery(window, drafts, restored)
-                            try:
-                                window.status_bar.showMessage(
-                                    f"已恢复 {restored} 项未保存内容", 6000
-                                )
-                            except Exception:
-                                pass
-            except Exception as e:
-                logger.error(f"草稿恢复失败: {e}")
-
-            # ---- 检查更新 ----
-            #
-            # 审计 2-2：原实现默认 `check_update=True`，启动即静默请求
-            # api.github.com —— 与 PRODUCT.md 的"不强制联网"不符。
-            # 现在改为**首次启动询问一次**，并把答案持久化；未明确同意前
-            # 一律不联网。
-            try:
-                prefs = getattr(window, "prefs", None)
-                from core.updater import (
-                    UpdateChecker,
-                    ask_update_consent,
-                    resolve_update_preference,
-                    show_update_dialog,
-                )
-
-                check_update = resolve_update_preference(
-                    prefs, lambda: ask_update_consent(window)
-                )
-
-                if check_update:
-                    checker = UpdateChecker(__version__)
-
-                    def _on_update(info):
-                        try:
-                            show_update_dialog(window, info)
-                        except Exception as e:
-                            logger.error(f"显示更新对话框失败: {e}")
-
-                    checker.check_completed.connect(_on_update)
-                    window._update_checker = checker  # 防 GC；退出时可 cancel
-                    checker.check_when_idle()
-                    logger.debug("已安排更新检查（界面空闲后执行）")
-            except ImportError:
-                logger.warning("更新模块不可用")
-            except Exception as e:
-                logger.error(f"检查更新失败: {e}")
-
-            # ---- 每日技巧 ----
-            try:
-                if hasattr(window, "_show_daily_tip"):
-                    # 用 QTimer 延迟弹出，避免打断用户
-                    QTimer.singleShot(3000, window._show_daily_tip)
-            except Exception:
-                pass
-
-            # ---- 遥测：记录启动 ----
-            try:
-                from core.telemetry import get_telemetry
-
-                telemetry = get_telemetry()
-                telemetry.record_app_start()
-                logger.debug("遥测记录完成")
-            except ImportError:
-                pass
-            except Exception as e:
-                logger.error(f"遥测失败: {e}")
-
-            logger.info("延迟初始化完成")
-
-        except Exception as e:
-            logger.error(f"延迟初始化失败: {e}")
-            import traceback
-
-            traceback.print_exc()
-
-    QTimer.singleShot(100, deferred_init)
-
-    # --------------------------------------------------------
-    # 插件加载自检报告（便于反馈"插件菜单不出现"这类问题）
-    #
-    # 为什么需要：打包后的程序是 GUI 模式（无控制台），插件加载信息
-    # 全部走 print() —— 实测**无法从外部捕获**（stdout 重定向得到 0 字节）。
-    # 所以主动把关键结论写成文件，用户只需把该文件发回即可定位问题。
-    #
-    # 报告路径：<ROOT_DIR>/plugin_report.txt
-    #   冻结后 ROOT_DIR 是 _internal/，同时在 exe 同级再写一份副本。
-    # --------------------------------------------------------
-    def _write_plugin_report(elapsed: float = 0.0, attempts: int = 0):
-        out = []
-        try:
-            import platform
-
-            out.append("青草编辑器 插件加载自检报告")
-            out.append("=" * 56)
-            out.append("冻结运行   : %s" % bool(getattr(sys, "frozen", False)))
-            out.append("可执行文件 : %s" % sys.executable)
-            out.append("ROOT_DIR   : %s" % ROOT_DIR)
-            out.append("PLUGINS_DIR: %s" % PLUGINS_DIR)
-            out.append("插件目录存在: %s" % os.path.isdir(PLUGINS_DIR))
-            out.append("Python     : %s" % platform.python_version())
-            out.append("采样耗时   : %.1f 秒（轮询 %d 次后写出）" % (elapsed, attempts))
-            out.append("")
-
-            pm = getattr(window, "plugin_manager", None)
-            out.append("plugin_manager: %r" % (pm,))
-            loader = getattr(pm, "loader", None)
-            specs = getattr(loader, "specs", None) or {}
-            out.append("发现插件数: %d" % len(specs))
-            out.append("")
-            out.append("插件状态:")
-            for name in sorted(specs):
-                sp = specs[name]
-                inst = getattr(sp, "instance", None)
-                st = getattr(sp, "state", None)
-                out.append(
-                    "  %-20s 状态=%-14s 实例=%s"
-                    % (name, getattr(st, "name", st), "有" if inst is not None else "无")
-                )
-            active = [n for n, s in specs.items() if getattr(s, "instance", None) is not None]
-            out.append("")
-            out.append("已激活插件数: %d" % len(active))
-            out.append("")
-
-            out.append("工具菜单内容:")
-            tools = None
-            for a in window.menuBar().actions():
-                if "工具" in a.text() and a.menu():
-                    tools = a.menu()
-                    break
-            if tools is None:
-                out.append("  （未找到工具菜单）")
-            else:
-
-                def walk(menu, depth):
-                    for act in menu.actions():
-                        nm = act.text().replace("&", "")
-                        if act.menu():
-                            out.append("  " * (depth + 1) + nm + "/")
-                            walk(act.menu(), depth + 1)
-                        else:
-                            out.append("  " * (depth + 1) + nm)
-
-                walk(tools, 0)
-            out.append("")
-
-            out.append("插件依赖模块可导入性:")
-            for m in (
-                "core.ai_client",
-                "core.ai_cache",
-                "core.ollama_client",
-                "ui.ai_inline_completer",
-                "core.git_client",
-                "core.secure_storage",
-                "infrastructure.plugin_loader",
-            ):
-                try:
-                    __import__(m)
-                    out.append("  %-30s OK" % m)
-                except Exception as e:
-                    out.append("  %-30s 失败: %s: %s" % (m, type(e).__name__, e))
+            auto_backup = _autosave_dir
         except Exception:
-            import traceback
-
-            out.append("生成报告时出错:")
-            out.append(traceback.format_exc())
-
-        text = "\n".join(out)
-        targets = [os.path.join(ROOT_DIR, "plugin_report.txt")]
+            auto_backup = os.path.join(BACKUP_DIR, "autosave")
         try:
-            exe_dir = os.path.dirname(os.path.abspath(sys.executable))
-            if os.path.normcase(exe_dir) != os.path.normcase(ROOT_DIR):
-                targets.append(os.path.join(exe_dir, "plugin_report.txt"))
+            meta_path = os.path.join(auto_backup, "meta.json")
+            if os.path.isfile(meta_path):
+                sess = getattr(window, "session", None)
+                if sess is not None and hasattr(sess, "check_and_recover_crash"):
+                    count = sess.check_and_recover_crash(
+                        parent=window, auto_save_dir=auto_backup
+                    )
+                    if count > 0:
+                        logger.info(f"已从自动备份恢复 {count} 个未保存文件")
+        except Exception as e:
+            logger.error(f"自动备份恢复失败: {e}")
+
+        # ---- 草稿恢复（写入端 backup/drafts，启动时调用 check_and_recover_drafts）----
+        try:
+            sess = getattr(window, "session", None)
+            if sess is not None and hasattr(sess, "check_and_recover_drafts"):
+                drafts = []
+                try:
+                    drafts = sess.find_recoverable_drafts()
+                except Exception as e:
+                    logger.error(f"读取草稿失败: {e}")
+                    drafts = []
+
+                if drafts:
+                    logger.info(f"检测到 {len(drafts)} 项未保存草稿")
+                    restored = sess.check_and_recover_drafts(parent=window, drafts=drafts)
+                    if restored > 0:
+                        # 补渲染：session 侧只把正文放进 provider，
+                        # 不会显示出来（见 _render_recovered_drafts）
+                        rendered = _render_recovered_drafts(window)
+                        logger.info(f"已恢复 {restored} 项未保存草稿（补渲染 {rendered} 项）")
+                        _notify_draft_recovery(window, drafts, restored)
+                        try:
+                            window.status_bar.showMessage(
+                                f"已恢复 {restored} 项未保存内容", 6000
+                            )
+                        except Exception:
+                            pass
+        except Exception as e:
+            logger.error(f"草稿恢复失败: {e}")
+
+        # ---- 检查更新（首次启动询问一次；未同意前不联网）----
+        try:
+            prefs = getattr(window, "prefs", None)
+            from core.updater import (
+                UpdateChecker,
+                ask_update_consent,
+                resolve_update_preference,
+                show_update_dialog,
+            )
+
+            check_update = resolve_update_preference(
+                prefs, lambda: ask_update_consent(window)
+            )
+
+            if check_update:
+                checker = UpdateChecker(__version__)
+
+                def _on_update(info):
+                    try:
+                        show_update_dialog(window, info)
+                    except Exception as e:
+                        logger.error(f"显示更新对话框失败: {e}")
+
+                checker.check_completed.connect(_on_update)
+                window._update_checker = checker  # 防 GC；退出时可 cancel
+                checker.check_when_idle()
+                logger.debug("已安排更新检查（界面空闲后执行）")
+        except ImportError:
+            logger.warning("更新模块不可用")
+        except Exception as e:
+            logger.error(f"检查更新失败: {e}")
+
+        # ---- 每日技巧 ----
+        try:
+            if hasattr(window, "_show_daily_tip"):
+                # 用 QTimer 延迟弹出，避免打断用户
+                QTimer.singleShot(3000, window._show_daily_tip)
         except Exception:
             pass
-        for dst in targets:
-            try:
-                with open(dst, "w", encoding="utf-8") as f:
-                    f.write(text)
-                logger.info("插件报告已写出: %s" % dst)
-            except Exception:
-                pass
 
-    # 插件由主窗口的 100ms 定时器加载。
-    #
-    # 关键（真实缺陷）：**不能用固定延时**。原先写死 6 秒，但冷启动耗时
-    # 受磁盘、杀毒软件扫描（首次解压出 400+ 文件时尤其慢）影响可达十几秒。
-    # 若报告在 `_load_plugins` 完成前写出，就会记录成
-    #   plugin_manager: <PluginManager total=0 active=0>
-    # —— 看起来"插件全丢了"，实际只是**采样太早**。
-    # 这正是用户反馈"每次打包都丢菜单"的来源之一。
-    #
-    # 改为**轮询等待插件加载完成**（最多 60 秒），并在报告里写明实际耗时，
-    # 便于区分"加载失败"与"采样过早"。
+        # ---- 遥测：记录启动 ----
+        try:
+            from core.telemetry import get_telemetry
+
+            telemetry = get_telemetry()
+            telemetry.record_app_start()
+            logger.debug("遥测记录完成")
+        except ImportError:
+            pass
+        except Exception as e:
+            logger.error(f"遥测失败: {e}")
+
+        logger.info("延迟初始化完成")
+
+    except Exception as e:
+        logger.error(f"延迟初始化失败: {e}")
+        import traceback
+
+        traceback.print_exc()
+
+
+def _schedule_deferred_init(window, logger):
+    """把延迟初始化安排到事件循环启动 100ms 后执行。"""
+    from PyQt5.QtCore import QTimer
+
+    QTimer.singleShot(100, lambda: _deferred_init(window, logger))
+
+
+# 插件加载自检报告：GUI 版无控制台，因此把插件/菜单状态写 plugin_report.txt 供反馈。
+def _write_plugin_report(window, logger, elapsed: float = 0.0, attempts: int = 0):
+    out = []
+    try:
+        import platform
+
+        out.append("青草编辑器 插件加载自检报告")
+        out.append("=" * 56)
+        out.append("冻结运行   : %s" % bool(getattr(sys, "frozen", False)))
+        out.append("可执行文件 : %s" % sys.executable)
+        out.append("ROOT_DIR   : %s" % ROOT_DIR)
+        out.append("PLUGINS_DIR: %s" % PLUGINS_DIR)
+        out.append("插件目录存在: %s" % os.path.isdir(PLUGINS_DIR))
+        out.append("Python     : %s" % platform.python_version())
+        out.append("采样耗时   : %.1f 秒（轮询 %d 次后写出）" % (elapsed, attempts))
+        out.append("")
+
+        pm = getattr(window, "plugin_manager", None)
+        out.append("plugin_manager: %r" % (pm,))
+        loader = getattr(pm, "loader", None)
+        specs = getattr(loader, "specs", None) or {}
+        out.append("发现插件数: %d" % len(specs))
+        out.append("")
+        out.append("插件状态:")
+        for name in sorted(specs):
+            sp = specs[name]
+            inst = getattr(sp, "instance", None)
+            st = getattr(sp, "state", None)
+            out.append(
+                "  %-20s 状态=%-14s 实例=%s"
+                % (name, getattr(st, "name", st), "有" if inst is not None else "无")
+            )
+        active = [n for n, s in specs.items() if getattr(s, "instance", None) is not None]
+        out.append("")
+        out.append("已激活插件数: %d" % len(active))
+        out.append("")
+
+        out.append("工具菜单内容:")
+        tools = None
+        for a in window.menuBar().actions():
+            if "工具" in a.text() and a.menu():
+                tools = a.menu()
+                break
+        if tools is None:
+            out.append("  （未找到工具菜单）")
+        else:
+
+            def walk(menu, depth):
+                for act in menu.actions():
+                    nm = act.text().replace("&", "")
+                    if act.menu():
+                        out.append("  " * (depth + 1) + nm + "/")
+                        walk(act.menu(), depth + 1)
+                    else:
+                        out.append("  " * (depth + 1) + nm)
+
+            walk(tools, 0)
+        out.append("")
+
+        out.append("插件依赖模块可导入性:")
+        for m in (
+            "core.ai_client",
+            "core.ai_cache",
+            "core.ollama_client",
+            "ui.ai_inline_completer",
+            "core.git_client",
+            "core.secure_storage",
+            "infrastructure.plugin_loader",
+        ):
+            try:
+                __import__(m)
+                out.append("  %-30s OK" % m)
+            except Exception as e:
+                out.append("  %-30s 失败: %s: %s" % (m, type(e).__name__, e))
+    except Exception:
+        import traceback
+
+        out.append("生成报告时出错:")
+        out.append(traceback.format_exc())
+
+    text = "\n".join(out)
+    targets = [os.path.join(ROOT_DIR, "plugin_report.txt")]
+    try:
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        if os.path.normcase(exe_dir) != os.path.normcase(ROOT_DIR):
+            targets.append(os.path.join(exe_dir, "plugin_report.txt"))
+    except Exception:
+        pass
+    for dst in targets:
+        try:
+            with open(dst, "w", encoding="utf-8") as f:
+                f.write(text)
+            logger.info("插件报告已写出: %s" % dst)
+        except Exception:
+            pass
+
+
+def _start_plugin_report_timer(window, logger):
+    """轮询等待插件加载完成后写 plugin_report.txt；返回 QTimer（调用方需持有引用）。"""
+    from PyQt5.QtCore import QTimer
+
+    # 轮询等待插件加载完成（最多 60 秒）；固定延时会让报告在插件加载前写出。
     _report_state = {"attempts": 0, "started": time.time()}
     _report_timer = QTimer()
 
@@ -714,7 +708,11 @@ def main():
     _report_timer.setSingleShot(True)
     _report_timer.timeout.connect(_poll_and_report)
     _report_timer.start(1000)
+    return _report_timer
 
+
+def _run_event_loop(app, logger):
+    """进入 Qt 事件循环（支持 QINGCAO_HEADLESS_SMOKE 自动退出）。"""
     # --------------------------------------------------------
     # 20. 进入事件循环
     # --------------------------------------------------------
@@ -727,7 +725,11 @@ def main():
 
     exit_code = app.exec_()
     logger.info(f"事件循环结束，exit_code={exit_code}")
+    return exit_code
 
+
+def _shutdown(window, logger, exit_code):
+    """退出前保存遥测、清理自动备份并关闭窗口。"""
     # --------------------------------------------------------
     # 21. 退出前清理
     # --------------------------------------------------------
@@ -758,9 +760,31 @@ def main():
         logger.error(f"退出清理失败: {e}")
 
     logger.info(f"{APP_NAME} 退出，代码: {exit_code}")
+
+
+def main():
+    """应用入口"""
+    args, early = _parse_cli(sys.argv)
+    if early is not None:
+        return early
+
+    logger = _bootstrap_runtime()
+    app, early = _create_application(args, logger)
+    if early is not None:
+        return early
+
+    splash, splash_started = _create_splash(app, args, logger)
+    recovery_dir = _check_crash_recovery(app, splash, logger)
+
+    window = _create_main_window(logger)
+    if window is None:
+        return 1
+
+    _prepare_window(window, args, splash, app, logger, recovery_dir)
+    _show_main_window(window, app, logger)
+    _close_splash(splash, splash_started, window)
+    _schedule_deferred_init(window, logger)
+    _report_timer = _start_plugin_report_timer(window, logger)
+    exit_code = _run_event_loop(app, logger)
+    _shutdown(window, logger, exit_code)
     return exit_code
-
-
-# ============================================================
-# 程序入口
-# ============================================================

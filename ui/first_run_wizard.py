@@ -402,6 +402,16 @@ def apply_wizard_settings(wizard):
     prefs.sync()
 
 
+def _samples_dir():
+    """向导示例目录；QINGCAO_SAMPLES_DIR 可覆盖（测试隔离用，不写仓库 data/）。"""
+    override = os.environ.get("QINGCAO_SAMPLES_DIR")
+    if override:
+        return override
+    return os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "samples"
+    )
+
+
 def apply_wizard_selections(window, wizard):
     """应用插件选择（下次启动生效）并打开示例文件。"""
 
@@ -436,9 +446,7 @@ def apply_wizard_selections(window, wizard):
         "text": ("sample.txt", "这是青草编辑器的示例文本。\n"),
     }
     name, content = samples.get(sample, samples["text"])
-    base = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "samples"
-    )
+    base = _samples_dir()
     os.makedirs(base, exist_ok=True)
     path = os.path.join(base, name)
     io.open(path, "w", encoding="utf-8", newline="\n").write(content)

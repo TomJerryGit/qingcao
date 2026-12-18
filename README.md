@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/python-3.11-blue.svg)](#)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)](#)
 [![Lite](https://img.shields.io/badge/edition-Lite-brightgreen.svg)](PRODUCT.md)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20GPLv3-green.svg)](COPYING)
 
 ---
 
@@ -23,7 +23,12 @@
 
 ## 界面语言 / UI Language
 
-English UI is officially supported since v2.20; 繁體中文 since v2.21: Settings → UI Language → English / 繁體中文 (restart required).
+设置 → 界面语言 可切换 简体中文 / 繁體中文 / English / 日本語 / 한국어（重启生效）。
+
+翻译现状（2026-12-18，见 [i18n 覆盖率报告](docs/i18n_coverage_report.md)）：简体中文为基准；
+繁體中文覆盖较完整；**English UI / 日本語 / 한국어 仍为部分翻译**——English 的运行时菜单约 96%
+已翻译、整库词典覆盖率 14.1%、重点 UI 41.3%，日韩整库词典覆盖率 12.3%。
+不把它们称为「完整本地化」或「官方支持」。
 
 ## ✨ 特性
 
@@ -87,7 +92,7 @@ English UI is officially supported since v2.20; 繁體中文 since v2.21: Settin
 - 📤 **导出** — HTML / Markdown / PDF（PDF 需 `reportlab`）
 - 🎵 **音效反馈** — 可选的操作音效（默认关闭，需在首选项中开启）
 - ☁️ **配置同步** — 支持 GitHub Gist / WebDAV / 本地目录
-- 🌍 **国际化** — 简体中文 / English / 日本語 / 한국어
+- 🌍 **国际化** — 简体中文 / 繁體中文 / English / 日本語 / 한국어（后三者为部分翻译，见上）
   （`.mo` 位于 `locale/*/LC_MESSAGES/`，可用
   `python tools/build_translations.py` 重新生成）
 
@@ -114,6 +119,7 @@ English UI is officially supported since v2.20; 繁體中文 since v2.21: Settin
 
 - **安装器**：`QingCaoEditor_Setup_v2.26.50.exe`
 - **便携版**：`QingCaoEditor-v2.26.50-windows.zip`
+- **对应源码（GPLv3）**：`QingCaoEditor-v2.26.50-source.zip`
 
 ### 方式二：从源码运行（推荐开发者）
 
@@ -128,7 +134,7 @@ python -m venv venv
 venv\Scripts\activate
 
 # 3. 安装依赖
-pip install -r requirements.txt  # 可复现安装用 requirements-lock.txt
+pip install -r requirements.txt  # 可复现安装用 requirements-lock.txt（完整传递依赖 + sha256）
 
 # 4. 启动编辑器
 python main.py
@@ -300,8 +306,6 @@ class Plugin(PluginBase):
         """插件激活时调用"""
         self.api.log("插件已激活")
 
-```
-
         # 注册菜单
         self.api.add_menu(
             "工具/我的插件/执行",
@@ -394,7 +398,7 @@ python -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
 
 # 安装开发依赖
-pip install -r requirements.txt  # 可复现安装用 requirements-lock.txt
+pip install -r requirements.txt  # 可复现安装用 requirements-lock.txt（完整传递依赖 + sha256）
 pip install pytest pytest-qt coverage ruff black isort pyinstaller
 ```
 
@@ -416,8 +420,11 @@ qingcao/
 ├── build.py                # PyInstaller 打包脚本
 ├── build_installer.py      # Inno Setup 打包脚本
 └── requirements.txt        # 依赖清单
-代码检查
+```
 
+### 代码检查
+
+```bash
 # Ruff
 ruff check .
 
@@ -426,8 +433,11 @@ black --check --diff .
 
 # isort 检查
 isort --check-only --diff .
-运行测试
+```
 
+### 运行测试
+
+```bash
 # 全部测试
 python tests/run_all.py
 
@@ -436,8 +446,11 @@ pytest tests/ -v
 
 # 带覆盖率
 pytest tests/ -v --cov=. --cov-report=html
-打包
+```
 
+### 打包
+
+```bash
 # 目录模式（推荐，启动快）
 python build.py
 
@@ -449,77 +462,68 @@ python build.py --debug
 
 # Windows 安装包（需要 Inno Setup 6+）
 python build_installer.py
+```
 
 ## 📸 截图
 
-截图待补充。欢迎提交 PR 添加。
+![主界面（暗夜主题，v2.26.43 基线）](docs/theme_baseline/window_dark_night.png)
 
-❓ 常见问题
-Q: 打开大文件很卡？
-青草使用 mmap 分块加载，但建议：
+更多主题的界面基线图见 [`docs/theme_baseline/`](docs/theme_baseline/README.md)
+（2026-12-02 采集，v2.26.43）。
 
-打开 >100MB 的文件启用只读模式
+## ❓ 常见问题
 
-在 工具 → 首选项 中调大"大文件阈值"
+**Q: 打开大文件很卡？** 青草使用 mmap 分块加载，建议打开 >100MB 的文件时启用只读模式，
+或在 工具 → 首选项 中调大「大文件阈值」。
 
-Q: 插件不生效？
-检查 plugins/ 目录下是否有 plugin.json 和 __init__.py
+**Q: 插件不生效？** 检查 `plugins/` 目录下是否有 `plugin.json` 和 `__init__.py`；查看
+工具 → 插件管理 中的错误提示；检查 `logs/runtime.log` 中的详细堆栈。
 
-查看 工具 → 插件管理 中的错误提示
+**Q: AI 助手连接失败？** Ollama 需确保 `curl http://localhost:11434` 返回
+"Ollama is running"；云端模型检查 API Key 与网络；查看 工具 → AI 助手 → ⚙ 配置 AI 中的测试连接结果。
 
-检查 logs/runtime.log 中的详细堆栈
+**Q: 如何自定义快捷键？** 工具 → 快捷键编辑，或直接编辑 `keybindings.json`。
 
-Q: AI 助手连接失败？
-Ollama：确保 curl http://localhost:11434 返回 "Ollama is running"
+**Q: 如何反馈 bug？** 帮助 → 报告问题，或提交 GitHub Issue。崩溃时程序会自动保存
+`crash.log`，请一并附上。
 
-云端模型：检查 API Key 是否正确、网络是否通畅
-
-查看 工具 → AI 助手 → ⚙ 配置 AI 中的测试连接结果
-
-Q: 如何自定义快捷键？
-工具 → 快捷键编辑，或直接编辑 keybindings.json。
-
-Q: 如何反馈 bug？
-帮助 → 报告问题，或提交 GitHub Issue。
-
-崩溃时程序会自动保存 crash.log，请一并附上。
-
-Q: 支持哪些语言？
-编辑器原生支持 Python / C++ / JavaScript / Markdown / 日志等。
+**Q: 支持哪些语言？** 编辑器原生支持 Python / C++ / JavaScript / Markdown / 日志等；
 通过 LSP 可扩展：Python、TypeScript、Rust、Go、C++、Java 等。
 
 ## 🤝 贡献
 
 欢迎提交 Issue 和 PR！
 
-提交 PR 前
-□ 已在本地运行 python tests/run_all.py
-□ 已通过 ruff check .
-□ 已通过 black --check .
-□ 已添加对应的测试用例（如适用）
-□ 提交信息清晰（推荐 Conventional Commits）
-报告 Bug
+提交 PR 前：
+
+- [ ] 已在本地运行 `python tests/run_all.py`
+- [ ] 已通过 `ruff check .`
+- [ ] 已通过 `black --check .`
+- [ ] 已添加对应的测试用例（如适用）
+- [ ] 提交信息清晰（推荐 Conventional Commits）
+
+### 报告 Bug
+
 请使用 Bug 报告模板，并附上：
 
-操作系统与版本
-
-青草版本
-
-Python 版本
-
-复现步骤
-
-期望行为 / 实际行为
-
-crash.log 内容（如有）
+- 操作系统与版本
+- 青草版本
+- Python 版本
+- 复现步骤
+- 期望行为 / 实际行为
+- `crash.log` 内容（如有）
 
 ## 📄 许可证
 
-本项目采用 MIT License 开源协议。
-
-```text
-Copyright (c) 2024-2025 TomJerry
-```
+- **自有代码**：MIT License，见 [LICENSE](LICENSE)。
+- **发行版整体**：因包含 PyQt5、QScintilla（GPL v3 / Riverbank 商业双许可）等第三方组件，
+  安装包、便携 ZIP 与源码归档作为组合作品按 **GNU GPL v3** 的条款分发。
+  全文见 [COPYING](COPYING)，发行版说明见 [LICENSE_DISTRIBUTION.txt](LICENSE_DISTRIBUTION.txt)。
+  随附的 Qt 运行库（PyQt5-Qt5）采用 LGPL v3，全文见 [COPYING.LESSER](COPYING.LESSER)。
+- 各第三方组件的版权、许可证与上游源码地址见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 每个 Release 同时提供与二进制对应的源码归档 `QingCaoEditor-v<version>-source.zip`
+  （含构建脚本、依赖锁 `requirements-lock.txt` 及上述许可文件）。
+- 本软件按“原样”提供，不附带任何明示或默示担保，详见 GPL v3。
 
 ## 📬 联系方式
 
@@ -527,11 +531,11 @@ Copyright (c) 2024-2025 TomJerry
 
 邮箱：1265338136@qq.com
 
-GitHub：https://github.com/qingcao-editor/qingcao
+GitHub：https://github.com/TomJerryGit/qingcao
 
 文档：https://qingcao-editor.github.io/docs
 
-问题反馈：https://github.com/qingcao-editor/qingcao/issues
+问题反馈：https://github.com/TomJerryGit/qingcao/issues
 
 ## 🌱 致谢
 
@@ -544,20 +548,4 @@ GitHub：https://github.com/qingcao-editor/qingcao
 
 以及所有贡献者与用户。
 
-<p align="center"> <b>青草枯荣，野火重生。</b><br> <sub>QingCao Editor — Lightweight · Fast · Extensible</sub> </p> ```
-```
-
-```
-## 给插件评分（30 秒）
-
-1. 打开「插件市场 → 插件详情」，选择星级并填写简短评价，点击「保存评分」；
-2. 点击「提交到社区」提交预填 Issue；
-3. 真实用户评分会汇总到 `docs/ratings_report.md`（维护者种子单独标注）。
-
-邀请与说明见：https://github.com/TomJerryGit/qingcao/issues/1
-
-## 插件开发
-
-- 10 分钟上手：`docs/plugin_development.md`；
-- 插件目录：`docs/plugin_catalog.md`；
-- 模板：`python tools/new_plugin.py --name hello_tool`。
+<p align="center"> <b>青草枯荣，野火重生。</b><br> <sub>QingCao Editor — Lightweight · Fast · Extensible</sub> </p>

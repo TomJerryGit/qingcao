@@ -53,7 +53,9 @@ jobs:
           python tools/enable_crash_dumps.py --folder "D:/actions-runner/crash_dumps"
           Write-Output "crash dump setup exit=$LASTEXITCODE (best effort)"
 
-      - name: i18n coverage & QA
+      - name: i18n coverage & QA（真实覆盖率只升不降）
+        # 2026-12-18：--check 读取 tools/i18n_baseline.json，要求整库模板覆盖率与
+        # 重点 UI 覆盖率不低于底线；--min-corpus 只保留作预选语料检查（当前 597 条）。
         shell: powershell
         run: |
           python tools/i18n_coverage.py --check --min-corpus 100
@@ -72,6 +74,12 @@ jobs:
           $ErrorActionPreference = "Continue"
           python -m ruff check .
           if ($LASTEXITCODE -ne 0) { throw "ruff failed" }
+
+      - name: Exception / silent-pass debt gate (only down)
+        shell: powershell
+        run: |
+          python tools/check_exception_debt.py --check
+          if ($LASTEXITCODE -ne 0) { throw "exception debt gate failed" }
 
       - name: Plugin conformance
         shell: powershell

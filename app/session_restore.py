@@ -1,7 +1,12 @@
 # -*- coding: utf-8 -*-
 # ruff: noqa: F401, F403, F405
 """会话恢复职责（v2.24 拆出）。"""
+import logging
+
 from app.session_common import *  # noqa: F401,F403,F405
+
+
+logger = logging.getLogger("QingCao.Session")
 
 
 class SessionRestoreMixin:
@@ -35,7 +40,7 @@ class SessionRestoreMixin:
             return {}
         except Exception as e:
             self.session_error.emit(str(e))
-            print(f"[Session] 加载失败: {e}")
+            logger.exception("加载失败: %s", e)
             return {}
 
     def _migrate(self, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -75,17 +80,17 @@ class SessionRestoreMixin:
             # 尝试从最近的备份恢复
             restored = self._try_restore_from_backup()
             if restored:
-                print("[Session] 已从备份恢复会话")
+                logger.info("已从备份恢复会话")
                 self.session_loaded.emit(self.filepath, restored)
             else:
                 # 无法恢复，删除损坏的文件
                 os.remove(self.filepath)
-                print(f"[Session] 会话文件损坏（{reason}），已备份至 {broken_path}")
+                logger.warning("会话文件损坏（%s），已备份至 %s", reason, broken_path)
 
             self.session_error.emit(reason)
 
         except Exception as e:
-            print(f"[Session] 处理损坏会话失败: {e}")
+            logger.exception("处理损坏会话失败: %s", e)
 
     def _try_restore_from_backup(self) -> Dict[str, Any]:
         """尝试从最近的备份恢复会话"""
@@ -227,7 +232,7 @@ class SessionRestoreMixin:
                     restored_count += 1
 
                 except Exception as e:
-                    print(f"[Session] 恢复文件失败: {e}")
+                    logger.exception("恢复文件失败: %s", e)
                     continue
 
             # 恢复活动标签
@@ -267,7 +272,7 @@ class SessionRestoreMixin:
 
         except Exception as e:
             self.session_error.emit(str(e))
-            print(f"[Session] 恢复失败: {e}")
+            logger.exception("恢复失败: %s", e)
 
         finally:
             self._restoring = False
@@ -341,7 +346,7 @@ class SessionRestoreMixin:
             # 3) 退回主屏
             return app.primaryScreen() or screens[0]
         except Exception as e:
-            print(f"[Session] 选择屏幕失败: {e}")
+            logger.exception("选择屏幕失败: %s", e)
             return None
 
     def _restore_geometry(self, main_window: QMainWindow,
@@ -374,7 +379,7 @@ class SessionRestoreMixin:
                 main_window.showFullScreen()
 
         except Exception as e:
-            print(f"[Session] 恢复几何失败: {e}")
+            logger.exception("恢复几何失败: %s", e)
 
     def _restore_docks(self, main_window: QMainWindow,
                        docks_data: Dict[str, Any]):
@@ -441,7 +446,7 @@ class SessionRestoreMixin:
                 except Exception:
                     pass
         except Exception as e:
-            print(f"[Session] 恢复面板失败: {e}")
+            logger.exception("恢复面板失败: %s", e)
 
     def _restore_splitters(self, main_window: QMainWindow,
                            splitters_data: Dict[str, Any]):
@@ -453,7 +458,7 @@ class SessionRestoreMixin:
                 if isinstance(splitter, QSplitter):
                     splitter.setSizes(main_sizes)
         except Exception as e:
-            print(f"[Session] 恢复分屏失败: {e}")
+            logger.exception("恢复分屏失败: %s", e)
 
     # ========================================================
     # 自动备份（新增）
@@ -484,7 +489,7 @@ class SessionRestoreMixin:
             from core.document import Document
             drafts = Document.list_drafts()
         except Exception as e:
-            print(f"[Session] 读取草稿失败: {e}")
+            logger.exception("读取草稿失败: %s", e)
             return []
 
         return [
@@ -527,7 +532,7 @@ class SessionRestoreMixin:
                 if btn != QMessageBox.Yes:
                     return 0
             except Exception as e:
-                print(f"[Session] 草稿恢复询问失败: {e}")
+                logger.exception("草稿恢复询问失败: %s", e)
 
         tabs = self._get_tabs()
         if tabs is None:
@@ -586,14 +591,14 @@ class SessionRestoreMixin:
                         doc.adopt_draft_origin(d.get("path"))
                         doc._save_draft()
                 except Exception as e:
-                    print(f"[Session] 接管草稿失败: {e}")
+                    logger.exception("接管草稿失败: %s", e)
 
                 restored += 1
             except Exception as e:
-                print(f"[Session] 恢复草稿失败: {e}")
+                logger.exception("恢复草稿失败: %s", e)
 
         if restored:
-            print(f"[Session] 已恢复 {restored} 个未保存草稿")
+            logger.info("已恢复 %d 个未保存草稿", restored)
             try:
                 self.drafts_recovered.emit(restored)
             except Exception:
@@ -629,7 +634,7 @@ class SessionRestoreMixin:
             with open(meta_path, encoding='utf-8') as f:
                 meta = json.load(f)
         except Exception as e:
-            print(f"[Session] 读取备份元数据失败: {e}")
+            logger.exception("读取备份元数据失败: %s", e)
             return 0
 
         files = meta.get('files', [])
@@ -693,7 +698,7 @@ class SessionRestoreMixin:
                 return 0
 
         except Exception as e:
-            print(f"[Session] 显示崩溃恢复对话框失败: {e}")
+            logger.exception("显示崩溃恢复对话框失败: %s", e)
             return 0
 
         # 恢复文件
@@ -795,12 +800,11 @@ class SessionRestoreMixin:
                     restored += 1
 
                 except Exception as e:
-                    print(f"[Session] 恢复 {finfo} 失败: {e}")
+                    logger.exception("恢复 %s 失败: %s", finfo, e)
                     continue
 
         except Exception as e:
-            print(f"[Session] 恢复过程失败: {e}")
-            traceback.print_exc()
+            logger.exception("恢复过程失败: %s", e)
 
         return restored
 
@@ -850,7 +854,7 @@ class SessionRestoreMixin:
                 return False
             return self._write_atomic(self.filepath, data)
         except Exception as e:
-            print(f"[Session] 从备份恢复失败: {e}")
+            logger.exception("从备份恢复失败: %s", e)
             return False
 
     # ========================================================
