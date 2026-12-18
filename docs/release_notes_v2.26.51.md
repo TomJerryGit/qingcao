@@ -28,7 +28,8 @@
   插件可信表等关键路径的静默 `print` 已迁移到 logging。
 - 覆盖率：5 个写仓库 `data/` 的测试改为 `tmp_path` 隔离；CI 加 `pytest-cov`，
   `--cov-fail-under=45`（Windows 全量实测 48.5%）。
-- 依赖：`requirements-lock.txt` 扩为完整传递依赖锁（27 包、全部带 sha256、保留环境 marker）。
+- 依赖：`requirements-lock.txt` 扩为完整传递依赖锁（27 包、全部带 sha256、保留环境 marker）；
+  完整锁进入 pip-audit 后把 `certifi` 升至 2026.11.20（修复 PYSEC-2026-4320）。
 - 性能：benchmark JSON 增加 `version / commit / timestamp / platform / factor`；
   归档 `docs/perf/perf_v2.26.50_2026-12-18.json`；性能历史记录带 version 字段。
 

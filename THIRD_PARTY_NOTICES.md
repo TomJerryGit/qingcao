@@ -53,7 +53,7 @@
 | 组件 | 版本 | 许可证 |
 |---|---:|---|
 | backports.tarfile | 1.2.0 | MIT |
-| certifi | 2026.7.22 | MPL-2.0 |
+| certifi | 2026.11.20 | MPL-2.0 |
 | cffi | 2.1.0 | MIT-0 |
 | charset-normalizer | 3.4.9 | MIT |
 | idna | 3.20 | BSD-3-Clause |

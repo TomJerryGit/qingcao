@@ -27,6 +27,8 @@
 - 5 个写仓库 `data/` 的测试改用 `tmp_path`；CI 的 PR 测试 job 加 `pytest-cov`，
   覆盖率底线 45%（本机 Windows 实测 48.5%）；
 - `requirements-lock.txt` 扩为完整传递依赖锁（27 包、全部带 sha256、保留 marker）；
+- 完整锁首次让传递依赖进入 pip-audit 扫描：`certifi` 升级到 2026.11.20
+  （修复 PYSEC-2026-4320，修复版本 2026.10.18）；
 - 性能数据 JSON 增加 `version / commit / timestamp / platform / factor` 元数据，
   归档 `docs/perf/perf_v2.26.50_2026-12-18.json` 并写入带版本的 `perf_history.jsonl` 记录；
 - 新增评估/整改文档与 4 组回归测试（i18n 门禁、异常基线、main 拆分、性能元数据、GPL 合规）。
